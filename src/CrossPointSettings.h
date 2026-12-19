@@ -444,7 +444,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t inxRecentLayout = static_cast<uint8_t>(InxRecentLayout::Flow);
   uint8_t inxLibraryLayout = static_cast<uint8_t>(InxItemLayout::Icons);
   uint8_t inxAppsLayout = static_cast<uint8_t>(InxItemLayout::Icons);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   uint8_t inxTabPosition = INX_TAB_BOTTOM;
   // Keep compatible field/enum IDs, but product loading/theme reload fixes them.
   void enforceProductLayout();
@@ -452,13 +452,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t inxTabPosition = BoardConfig::hasTouch() ? INX_TAB_BOTTOM : INX_TAB_TOP;
 #endif
   // Show and enable the Standby shortcut on the home screen.
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Back key (the ring under the screen) on Home opens Standby; touch gestures never do.
   uint8_t standbyShortcutEnabled = 1;
 #else
   uint8_t standbyShortcutEnabled = 0;
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // What the Standby wallpaper shows on top of the picture (STANDBY_OVERLAY).
   // Time redraws only its corner each minute with a partial refresh.
   enum STANDBY_OVERLAY : uint8_t {
@@ -471,39 +471,39 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Standby face: the picture or the book being read (both with standbyOverlay), the
   // landscape desk calendar clock, or the page left as it was. Stored values; the
   // Standby page lists them in its own order.
-  enum RICKY_STANDBY_FACE : uint8_t {
-    RICKY_STANDBY_PICTURE = 0,
-    RICKY_STANDBY_CALENDAR,
-    RICKY_STANDBY_COVER,
-    RICKY_STANDBY_KEEP_PAGE,
-    RICKY_STANDBY_FACE_COUNT
+  enum SAM_STANDBY_FACE : uint8_t {
+    SAM_STANDBY_PICTURE = 0,
+    SAM_STANDBY_CALENDAR,
+    SAM_STANDBY_COVER,
+    SAM_STANDBY_KEEP_PAGE,
+    SAM_STANDBY_FACE_COUNT
   };
-  uint8_t rickyStandbyFace = RICKY_STANDBY_PICTURE;
-  // What stays on the screen once the device is off: what Standby showed, the RickyOS
+  uint8_t samStandbyFace = SAM_STANDBY_PICTURE;
+  // What stays on the screen once the device is off: what Standby showed, the SamOS
   // rest screen, or nothing. Replaces choosing among the sleepScreen modes directly.
-  enum RICKY_POWER_OFF_SCREEN : uint8_t {
-    RICKY_POWER_OFF_SAME = 0,
-    RICKY_POWER_OFF_DEFAULT,
-    RICKY_POWER_OFF_BLANK,
-    RICKY_POWER_OFF_SCREEN_COUNT
+  enum SAM_POWER_OFF_SCREEN : uint8_t {
+    SAM_POWER_OFF_SAME = 0,
+    SAM_POWER_OFF_DEFAULT,
+    SAM_POWER_OFF_BLANK,
+    SAM_POWER_OFF_SCREEN_COUNT
   };
-  uint8_t rickyPowerOffScreen = RICKY_POWER_OFF_DEFAULT;
+  uint8_t samPowerOffScreen = SAM_POWER_OFF_DEFAULT;
   // The sleepScreen mode the power-off screen draws with (SleepActivity).
-  uint8_t rickySleepScreenMode() const;
-  // Standby that has run this long powers off (index into RICKY_AUTO_OFF_HOURS; 0 = never).
+  uint8_t samSleepScreenMode() const;
+  // Standby that has run this long powers off (index into SAM_AUTO_OFF_HOURS; 0 = never).
 #ifdef SAMOS_PRODUCT
   // SamOS: every hour 1-8 plus never (index == hours). The pre-v1.3 table
   // {0,1,3,6,12,24} is migrated on load (samAutoOffHoursV2 marker).
-  static constexpr uint8_t RICKY_AUTO_OFF_HOURS[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
-  static constexpr uint8_t RICKY_AUTO_OFF_COUNT = 9;
-  uint8_t rickyAutoOffIndex = 6;  // 6 hours
+  static constexpr uint8_t SAM_AUTO_OFF_HOURS[] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
+  static constexpr uint8_t SAM_AUTO_OFF_COUNT = 9;
+  uint8_t samAutoOffIndex = 6;  // 6 hours
 #else
-  static constexpr uint8_t RICKY_AUTO_OFF_HOURS[] = {0, 1, 3, 6, 12, 24};
-  static constexpr uint8_t RICKY_AUTO_OFF_COUNT = 6;
-  uint8_t rickyAutoOffIndex = 3;  // 6 hours
+  static constexpr uint8_t SAM_AUTO_OFF_HOURS[] = {0, 1, 3, 6, 12, 24};
+  static constexpr uint8_t SAM_AUTO_OFF_COUNT = 6;
+  uint8_t samAutoOffIndex = 3;  // 6 hours
 #endif
   unsigned long getStandbyPowerOffMs() const {
-    const uint8_t hours = RICKY_AUTO_OFF_HOURS[rickyAutoOffIndex < RICKY_AUTO_OFF_COUNT ? rickyAutoOffIndex : 0];
+    const uint8_t hours = SAM_AUTO_OFF_HOURS[samAutoOffIndex < SAM_AUTO_OFF_COUNT ? samAutoOffIndex : 0];
     return static_cast<unsigned long>(hours) * 3600UL * 1000UL;
   }
 #endif
@@ -521,21 +521,21 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t imageScaling = IMAGE_SCALING_NEAREST;
   // SD card font family name (empty = use built-in fontFamily)
   char sdFontFamilyName[32] = "";
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Bounded personal profile, additive JSON keys; never changes reader caches.
-  char rickyNickname[49] = "";
-  char rickyAvatarPath[96] = "";
-  char rickyHomePhrase[97] = "";  // Empty uses the localized default; at most 96 UTF-8 bytes.
+  char samNickname[49] = "";
+  char samAvatarPath[96] = "";
+  char samHomePhrase[97] = "";  // Empty uses the localized default; at most 96 UTF-8 bytes.
   // Settings -> System -> Gestures: the touch gestures that act everywhere. Swiping up
   // from the bottom to go Home is off by default: on this device it sat right on the
   // last lines of a page and on the tab bar, so readers left books by accident.
-  uint8_t rickyGestureBack = 1;     // swipe right from the left side: Back
-  uint8_t rickyGestureHome = 0;     // swipe up from the bottom: Home
-  uint8_t rickyGestureControl = 1;  // swipe down from the top: control center
-  uint8_t rickyGestureStatus = 1;   // tap the status bar: control center
+  uint8_t samGestureBack = 1;     // swipe right from the left side: Back
+  uint8_t samGestureHome = 0;     // swipe up from the bottom: Home
+  uint8_t samGestureControl = 1;  // swipe down from the top: control center
+  uint8_t samGestureStatus = 1;   // tap the status bar: control center
   // Body-text stroke weight in the reader: 0 thinnest .. 2 the font as drawn .. 4 boldest.
-  enum RICKY_TEXT_WEIGHT { RICKY_TEXT_WEIGHT_STANDARD = 2, RICKY_TEXT_WEIGHT_COUNT = 5 };
-  uint8_t rickyTextWeight = RICKY_TEXT_WEIGHT_STANDARD;
+  enum SAM_TEXT_WEIGHT { SAM_TEXT_WEIGHT_STANDARD = 2, SAM_TEXT_WEIGHT_COUNT = 5 };
+  uint8_t samTextWeight = SAM_TEXT_WEIGHT_STANDARD;
 #endif
 #ifdef SAMOS_PRODUCT
   // Reader Simplified/Traditional display conversion: 0 original,
@@ -693,7 +693,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Master reader-touch toggle on boards with a touch controller.
   uint8_t touchReaderControls = TOUCH_READER_ON;
   // Which gestures turn the page in each direction (PAGE_TURN_GESTURE).
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Tapping the side of the page turns it, as on every reader people come from.
   uint8_t pageTurnGesture = TAP_AND_SWIPE;
   uint8_t previousPageGesture = TAP_AND_SWIPE;

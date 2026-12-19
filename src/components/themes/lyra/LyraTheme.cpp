@@ -112,7 +112,7 @@ const uint8_t* LyraTheme::iconForName(UIIcon icon, int size) {
         return AppsIcon;
       case UIIcon::Gomoku:
         return GomokuIcon;
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
       case UIIcon::Sudoku:
         return SudokuIcon;
       case UIIcon::Sokoban:

@@ -199,7 +199,7 @@ inline std::vector<StrId> buildLongPressMenuValues() {
   return {VALUES, VALUES + count};
 }
 
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 inline std::vector<StrId> homeThemeValues() {
   static constexpr StrId VALUES[] = {StrId::STR_THEME_CLASSIC,       StrId::STR_THEME_LYRA,
                                      StrId::STR_THEME_LYRA_EXTENDED, StrId::STR_THEME_ROUNDEDRAFF,
@@ -246,10 +246,10 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
                           StrId::STR_CAT_DISPLAY),
         SettingInfo::Toggle(StrId::STR_STANDBY_TITLE, &CrossPointSettings::standbyShortcutEnabled,
                             "standbyShortcutEnabled", StrId::STR_CAT_DISPLAY),
-#ifdef RICKYOS_PRODUCT
-        SettingInfo::Enum(StrId::STR_RICKY_STANDBY_INFO, &CrossPointSettings::standbyOverlay,
-                          {StrId::STR_RICKY_STANDBY_INFO_NONE, StrId::STR_RICKY_STANDBY_INFO_DATE,
-                           StrId::STR_RICKY_STANDBY_INFO_TIME},
+#ifdef SAMOS_LEGACY_PRODUCT
+        SettingInfo::Enum(StrId::STR_SAM_STANDBY_INFO, &CrossPointSettings::standbyOverlay,
+                          {StrId::STR_SAM_STANDBY_INFO_NONE, StrId::STR_SAM_STANDBY_INFO_DATE,
+                           StrId::STR_SAM_STANDBY_INFO_TIME},
                           "standbyOverlay", StrId::STR_CAT_DISPLAY),
 #endif
         SettingInfo::Enum(StrId::STR_HIDE_BATTERY, &CrossPointSettings::hideBatteryPercentage,
@@ -259,7 +259,7 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
                           {StrId::STR_PAGES_1, StrId::STR_PAGES_5, StrId::STR_PAGES_10, StrId::STR_PAGES_15,
                            StrId::STR_PAGES_30, StrId::STR_NEVER},
                           "refreshFrequency", StrId::STR_CAT_DISPLAY),
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
         SettingInfo::Enum(StrId::STR_UI_THEME, &CrossPointSettings::uiTheme, homeThemeValues(), "uiTheme",
                           StrId::STR_CAT_DISPLAY),
         SettingInfo::Enum(StrId::STR_INX_RECENT_LAYOUT, &CrossPointSettings::inxRecentLayout,
@@ -289,7 +289,7 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
 #ifdef SAMOS_PRODUCT
         // System UI font family + size and the standby power-off delay live
         // at the top of the Display page (with the auto-standby row moved
-        // there by reorganizeRickySettings), first layer, no sub-page.
+        // there by reorganizeSamSettings), first layer, no sub-page.
         // SettingsActivity applies family/size live via sam::applyUiFont().
         SettingInfo::Enum(StrId::STR_SAM_UI_FONT_FAMILY, &CrossPointSettings::samUiFontFamily,
                           {StrId::STR_SAM_UI_FONT_SANS, StrId::STR_SAM_UI_FONT_SERIF, StrId::STR_SAM_UI_FONT_WENKAI},
@@ -298,11 +298,11 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
                           {StrId::STR_SAM_UI_FONT_SMALL, StrId::STR_SAM_UI_FONT_MEDIUM, StrId::STR_SAM_UI_FONT_LARGE,
                            StrId::STR_SAM_UI_FONT_XLARGE},
                           "samUiFontSize", StrId::STR_CAT_DISPLAY),
-        SettingInfo::Enum(StrId::STR_RICKY_AUTO_OFF, &CrossPointSettings::rickyAutoOffIndex,
-                          {StrId::STR_RICKY_NEVER,   StrId::STR_RICKY_HOURS_1, StrId::STR_RICKY_HOURS_2,
-                           StrId::STR_RICKY_HOURS_3, StrId::STR_RICKY_HOURS_4, StrId::STR_RICKY_HOURS_5,
-                           StrId::STR_RICKY_HOURS_6, StrId::STR_RICKY_HOURS_7, StrId::STR_RICKY_HOURS_8},
-                          "rickyAutoOffIndex", StrId::STR_CAT_DISPLAY),
+        SettingInfo::Enum(StrId::STR_SAM_AUTO_OFF, &CrossPointSettings::samAutoOffIndex,
+                          {StrId::STR_SAM_NEVER,   StrId::STR_SAM_HOURS_1, StrId::STR_SAM_HOURS_2,
+                           StrId::STR_SAM_HOURS_3, StrId::STR_SAM_HOURS_4, StrId::STR_SAM_HOURS_5,
+                           StrId::STR_SAM_HOURS_6, StrId::STR_SAM_HOURS_7, StrId::STR_SAM_HOURS_8},
+                          "samAutoOffIndex", StrId::STR_CAT_DISPLAY),
 #endif
 
         // --- Reader ---

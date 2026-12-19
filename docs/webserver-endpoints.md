@@ -11,7 +11,7 @@ available while CrossPoint Reader is in File Transfer or Calibre Wireless mode.
 Examples use `crosspoint.local`. If mDNS does not resolve on your network, use
 the IP address shown on the device screen.
 
-### RickyOS Read Pico memory reserve (0.4)
+### SamOS Read Pico memory reserve (0.4)
 
 The derivative keeps all endpoints and capacities. Its two 4096-byte upload
 buffers and 1400-byte listing buffer use PSRAM through HalMemory (9592 bytes
@@ -741,7 +741,7 @@ started again. AP mode initialization failure returns before starting services.
 Read Pico enables WiFi/LwIP PSRAM allocation while retaining the 32 KiB internal
 reserve and 4096-byte ordinary-allocation threshold. The two 4096-byte upload
 buffers and 1400-byte listing buffer prefer PSRAM, with internal fallback on
-failure or devices without PSRAM in stock CrossMux. RickyOS on Read Pico instead
+failure or devices without PSRAM in stock CrossMux. SamOS on Read Pico instead
 keeps the reserve guards described above and never falls back to internal RAM
 after a PSRAM allocation failure. This does not make third-party constructors,
 route registration, mDNS, or void-returning listener startup fully OOM-safe.

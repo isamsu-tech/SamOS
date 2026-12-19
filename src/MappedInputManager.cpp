@@ -527,8 +527,8 @@ bool MappedInputManager::wasBackGesture() const {
   // Back = left-to-right swipe starting near the left edge. Edge-anchored so that
   // mid-screen horizontal swipes stay available to activities that consume
   // SwipeDir::Left/Right (e.g. percent selection, image viewer).
-#ifdef RICKYOS_PRODUCT
-  if (!SETTINGS.rickyGestureBack) return false;
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (!SETTINGS.samGestureBack) return false;
 #endif
   return wasEdgeSwipe(fui::ScreenEdge::Left);
 }
@@ -558,9 +558,9 @@ bool MappedInputManager::wasBottomEdgeUpSwipe() const { return wasEdgeSwipe(fui:
 bool MappedInputManager::wasMenuGesture() const { return wasTopEdgeDownSwipe(); }
 
 bool MappedInputManager::wasReaderMenuSwipeUp() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // With the Home swipe off, the bottom edge is free for the reader menu.
-  if (!SETTINGS.rickyGestureHome) return wasBottomEdgeUpSwipe();
+  if (!SETTINGS.samGestureHome) return wasBottomEdgeUpSwipe();
 #endif
   return gpio.hasHomeKey() && wasBottomEdgeUpSwipe();
 }
@@ -571,16 +571,16 @@ bool MappedInputManager::wasHomeGesture() const {
   if (wasSamKeyActionReleased(CrossPointSettings::SAM_KEY_HOME)) return true;
 #endif
   if (gpio.hasHomeKey()) return homeAction == HomeButtonAction::Home;
-#ifdef RICKYOS_PRODUCT
-  if (!SETTINGS.rickyGestureHome) return false;
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (!SETTINGS.samGestureHome) return false;
 #endif
   return wasBottomEdgeUpSwipe();
 }
 
 bool MappedInputManager::wasLightPanelGesture() const {
   // The control center also serves touch boards without a frontlight.
-#ifdef RICKYOS_PRODUCT
-  if (!SETTINGS.rickyGestureControl) return false;
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (!SETTINGS.samGestureControl) return false;
 #endif
   return hasTouch() && wasTopEdgeDownSwipe();
 }

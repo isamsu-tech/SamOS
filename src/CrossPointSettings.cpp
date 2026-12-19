@@ -1,5 +1,5 @@
 #include "CrossPointSettings.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <Utf8.h>
 #endif
 
@@ -223,7 +223,7 @@ uint8_t CrossPointSettings::sleepTimeoutEnumToMinutes(const uint8_t legacyValue)
   }
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 void CrossPointSettings::enforceProductLayout() {
   uiTheme = INX;
   inxRecentLayout = static_cast<uint8_t>(InxRecentLayout::Flow);
@@ -287,24 +287,24 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
     doc["sdFontFamilyName"] = sdFontFamilyName;
   }
   doc["sdFontFlashPreload"] = sdFontFlashPreload;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Keep a fixed legacy-compatible value without exposing a mutable menu/API row.
   doc["uiTheme"] = static_cast<uint8_t>(INX);
   doc["inxRecentLayout"] = static_cast<uint8_t>(InxRecentLayout::Flow);
   doc["inxLibraryLayout"] = static_cast<uint8_t>(InxItemLayout::Icons);
   doc["inxAppsLayout"] = static_cast<uint8_t>(InxItemLayout::Icons);
   doc["inxTabPosition"] = static_cast<uint8_t>(INX_TAB_BOTTOM);
-  doc["rickyNickname"] = rickyNickname;
-  doc["rickyAvatarPath"] = rickyAvatarPath;
-  doc["rickyHomePhrase"] = rickyHomePhrase;
-  doc["rickyGestureBack"] = rickyGestureBack;
-  doc["rickyGestureHome"] = rickyGestureHome;
-  doc["rickyGestureControl"] = rickyGestureControl;
-  doc["rickyGestureStatus"] = rickyGestureStatus;
-  doc["rickyTextWeight"] = rickyTextWeight;
-  doc["rickyStandbyFace"] = rickyStandbyFace;
-  doc["rickyAutoOffIndex"] = rickyAutoOffIndex;
-  doc["rickyPowerOffScreen"] = rickyPowerOffScreen;
+  doc["samNickname"] = samNickname;
+  doc["samAvatarPath"] = samAvatarPath;
+  doc["samHomePhrase"] = samHomePhrase;
+  doc["samGestureBack"] = samGestureBack;
+  doc["samGestureHome"] = samGestureHome;
+  doc["samGestureControl"] = samGestureControl;
+  doc["samGestureStatus"] = samGestureStatus;
+  doc["samTextWeight"] = samTextWeight;
+  doc["samStandbyFace"] = samStandbyFace;
+  doc["samAutoOffIndex"] = samAutoOffIndex;
+  doc["samPowerOffScreen"] = samPowerOffScreen;
 #ifdef SAMOS_PRODUCT
   doc["samZhConvertMode"] = samZhConvertMode;
   doc["samReaderVertical"] = samReaderVertical;
@@ -322,7 +322,7 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["samUiFontSize"] = samUiFontSize;
   doc["samUiFontFamily"] = samUiFontFamily;
   doc["samBarcodeText"] = samBarcodeText;
-  doc["samAutoOffHoursV2"] = 1;  // rickyAutoOffIndex is 0=never,1-8=hours
+  doc["samAutoOffHoursV2"] = 1;  // samAutoOffIndex is 0=never,1-8=hours
   doc["samTouchZonePreset"] = samTouchZonePreset;
   JsonArray storedTouchZones = doc["samTouchZones"].to<JsonArray>();
   for (const uint8_t zone : samTouchZones) storedTouchZones.add(zone);
@@ -333,8 +333,8 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   doc["samKeyCoverPrev"] = samKeyCoverPrev;
   doc["samKeyCoverNext"] = samKeyCoverNext;
 #endif
-  doc["rickyTapTurn"] = 1;       // the swipe-only default migration has run
-  doc["rickyStandbyKeyOn"] = 1;  // the Back-key Standby shortcut was turned on once
+  doc["samTapTurn"] = 1;       // the swipe-only default migration has run
+  doc["samStandbyKeyOn"] = 1;  // the Back-key Standby shortcut was turned on once
 #endif
   // Dictionary folder name — uses dynamic getter/setter in SettingsList, save manually
   if (dictionaryName[0] != '\0') {
@@ -556,22 +556,22 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   const char* sfn = doc["sdFontFamilyName"] | "";
   strncpy(sdFontFamilyName, sfn, sizeof(sdFontFamilyName) - 1);
   sdFontFamilyName[sizeof(sdFontFamilyName) - 1] = '\0';
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   uiTheme = INX;
   if (!doc["uiTheme"].isNull() && (!doc["uiTheme"].is<uint8_t>() || doc["uiTheme"].as<uint8_t>() != INX)) {
     needsResave = true;
   }
-  copyToField(rickyNickname, doc["rickyNickname"] | "", sizeof(rickyNickname));
-  copyToField(rickyAvatarPath, doc["rickyAvatarPath"] | "", sizeof(rickyAvatarPath));
-  copyToField(rickyHomePhrase, doc["rickyHomePhrase"] | "", sizeof(rickyHomePhrase));
-  rickyHomePhrase[utf8SafeTruncateBuffer(rickyHomePhrase, strlen(rickyHomePhrase))] = '\0';
+  copyToField(samNickname, doc["samNickname"] | "", sizeof(samNickname));
+  copyToField(samAvatarPath, doc["samAvatarPath"] | "", sizeof(samAvatarPath));
+  copyToField(samHomePhrase, doc["samHomePhrase"] | "", sizeof(samHomePhrase));
+  samHomePhrase[utf8SafeTruncateBuffer(samHomePhrase, strlen(samHomePhrase))] = '\0';
   // Missing keys take the defaults: Home swipe starts off for everyone, as agreed.
-  rickyGestureBack = (doc["rickyGestureBack"] | 1) ? 1 : 0;
-  rickyGestureHome = (doc["rickyGestureHome"] | 0) ? 1 : 0;
-  rickyGestureControl = (doc["rickyGestureControl"] | 1) ? 1 : 0;
-  rickyGestureStatus = (doc["rickyGestureStatus"] | 1) ? 1 : 0;
-  rickyTextWeight = doc["rickyTextWeight"] | static_cast<uint8_t>(RICKY_TEXT_WEIGHT_STANDARD);
-  if (rickyTextWeight >= RICKY_TEXT_WEIGHT_COUNT) rickyTextWeight = RICKY_TEXT_WEIGHT_STANDARD;
+  samGestureBack = (doc["samGestureBack"] | 1) ? 1 : 0;
+  samGestureHome = (doc["samGestureHome"] | 0) ? 1 : 0;
+  samGestureControl = (doc["samGestureControl"] | 1) ? 1 : 0;
+  samGestureStatus = (doc["samGestureStatus"] | 1) ? 1 : 0;
+  samTextWeight = doc["samTextWeight"] | static_cast<uint8_t>(SAM_TEXT_WEIGHT_STANDARD);
+  if (samTextWeight >= SAM_TEXT_WEIGHT_COUNT) samTextWeight = SAM_TEXT_WEIGHT_STANDARD;
 #ifdef SAMOS_PRODUCT
   samZhConvertMode = doc["samZhConvertMode"] | static_cast<uint8_t>(0);
   if (samZhConvertMode > 2) samZhConvertMode = 0;
@@ -662,51 +662,51 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     samKeyCoverNext = loadKeyAction("samKeyCoverNext", SAM_KEY_RIGHT);
   }
 #endif
-  rickyStandbyFace = doc["rickyStandbyFace"] | static_cast<uint8_t>(RICKY_STANDBY_PICTURE);
-  if (rickyStandbyFace >= RICKY_STANDBY_FACE_COUNT) rickyStandbyFace = RICKY_STANDBY_PICTURE;
+  samStandbyFace = doc["samStandbyFace"] | static_cast<uint8_t>(SAM_STANDBY_PICTURE);
+  if (samStandbyFace >= SAM_STANDBY_FACE_COUNT) samStandbyFace = SAM_STANDBY_PICTURE;
 #ifdef SAMOS_PRODUCT
-  rickyAutoOffIndex = doc["rickyAutoOffIndex"] | static_cast<uint8_t>(6);
-  if (doc["samAutoOffHoursV2"].isNull() && !doc["rickyAutoOffIndex"].isNull()) {
+  samAutoOffIndex = doc["samAutoOffIndex"] | static_cast<uint8_t>(6);
+  if (doc["samAutoOffHoursV2"].isNull() && !doc["samAutoOffIndex"].isNull()) {
     // Pre-v1.3 index into {0,1,3,6,12,24} hours; convert to hours clamped
     // to the new 1-8 range (12/24h become 8h, never stays never).
     static constexpr uint8_t kLegacyHours[] = {0, 1, 3, 6, 12, 24};
-    const uint8_t legacy = rickyAutoOffIndex < 6 ? kLegacyHours[rickyAutoOffIndex] : 6;
-    rickyAutoOffIndex = legacy > 8 ? 8 : legacy;
+    const uint8_t legacy = samAutoOffIndex < 6 ? kLegacyHours[samAutoOffIndex] : 6;
+    samAutoOffIndex = legacy > 8 ? 8 : legacy;
     needsResave = true;
   }
-  if (rickyAutoOffIndex >= RICKY_AUTO_OFF_COUNT) rickyAutoOffIndex = 6;
+  if (samAutoOffIndex >= SAM_AUTO_OFF_COUNT) samAutoOffIndex = 6;
 #else
-  rickyAutoOffIndex = doc["rickyAutoOffIndex"] | static_cast<uint8_t>(3);
-  if (rickyAutoOffIndex >= RICKY_AUTO_OFF_COUNT) rickyAutoOffIndex = 3;
+  samAutoOffIndex = doc["samAutoOffIndex"] | static_cast<uint8_t>(3);
+  if (samAutoOffIndex >= SAM_AUTO_OFF_COUNT) samAutoOffIndex = 3;
 #endif
-  if (doc["rickyPowerOffScreen"].isNull()) {
+  if (doc["samPowerOffScreen"].isNull()) {
     // Before 1.1.3 the device powered off whenever it was left, so the sleep screen was
     // what people saw every day. That choice now belongs to Standby, which is what
     // leaving the device does; power-off keeps showing the same thing.
-    rickyPowerOffScreen = RICKY_POWER_OFF_SAME;
+    samPowerOffScreen = SAM_POWER_OFF_SAME;
     switch (sleepScreen) {
       case COVER:
       case COVER_CUSTOM:
-        if (rickyStandbyFace == RICKY_STANDBY_PICTURE) rickyStandbyFace = RICKY_STANDBY_COVER;
+        if (samStandbyFace == SAM_STANDBY_PICTURE) samStandbyFace = SAM_STANDBY_COVER;
         break;
       case QUICK_RESUME:
       case TRANSPARENT:
-        if (rickyStandbyFace == RICKY_STANDBY_PICTURE) rickyStandbyFace = RICKY_STANDBY_KEEP_PAGE;
+        if (samStandbyFace == SAM_STANDBY_PICTURE) samStandbyFace = SAM_STANDBY_KEEP_PAGE;
         break;
       case BLANK:
-        rickyPowerOffScreen = RICKY_POWER_OFF_BLANK;
+        samPowerOffScreen = SAM_POWER_OFF_BLANK;
         break;
       case LIGHT:
       case DARK:
-        rickyPowerOffScreen = RICKY_POWER_OFF_DEFAULT;
+        samPowerOffScreen = SAM_POWER_OFF_DEFAULT;
         break;
       default:  // CUSTOM: the picture, as Standby already shows
         break;
     }
     needsResave = true;
   } else {
-    rickyPowerOffScreen = doc["rickyPowerOffScreen"] | static_cast<uint8_t>(RICKY_POWER_OFF_DEFAULT);
-    if (rickyPowerOffScreen >= RICKY_POWER_OFF_SCREEN_COUNT) rickyPowerOffScreen = RICKY_POWER_OFF_DEFAULT;
+    samPowerOffScreen = doc["samPowerOffScreen"] | static_cast<uint8_t>(SAM_POWER_OFF_DEFAULT);
+    if (samPowerOffScreen >= SAM_POWER_OFF_SCREEN_COUNT) samPowerOffScreen = SAM_POWER_OFF_DEFAULT;
   }
   // Old backups/direct JSON edits must not select a different product layout.
   struct FixedLayout {
@@ -729,7 +729,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   shortPwrBtn = IGNORE;
   // 1.1.0 and earlier saved the old swipe-only default, so readers never found tap turns.
   // Move that untouched default over once; any other choice is the reader's own.
-  if (doc["rickyTapTurn"].isNull()) {
+  if (doc["samTapTurn"].isNull()) {
     if (pageTurnGesture == SWIPE_ONLY && previousPageGesture == SWIPE_ONLY) {
       pageTurnGesture = TAP_AND_SWIPE;
       previousPageGesture = TAP_AND_SWIPE;
@@ -739,7 +739,7 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   // The Back key (the ring under the screen) opens Standby from Home by default. Only
   // the key: touch Back gestures no longer do (ActivityManager::handleHomeStandbyInput),
   // which is what made the shortcut misfire. Turned on once for existing settings.
-  if (doc["rickyStandbyKeyOn"].isNull()) {
+  if (doc["samStandbyKeyOn"].isNull()) {
     standbyShortcutEnabled = 1;
     needsResave = true;
   }
@@ -949,7 +949,7 @@ bool CrossPointSettings::loadFromBinaryFile() {
   longPressButtonBehavior = validated(17, longPressButtonBehavior, LONG_PRESS_BUTTON_BEHAVIOR_COUNT);
   hyphenationEnabled = value(18, hyphenationEnabled);
   sleepScreenCoverFilter = validated(19, sleepScreenCoverFilter, SLEEP_SCREEN_COVER_FILTER_COUNT);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   uiTheme = INX;
   enforceProductLayout();
 #else
@@ -1075,16 +1075,16 @@ unsigned long CrossPointSettings::getSleepTimeoutMs() const {
   return static_cast<unsigned long>(minutes) * 60UL * 1000UL;
 }
 
-#ifdef RICKYOS_PRODUCT
-uint8_t CrossPointSettings::rickySleepScreenMode() const {
-  if (rickyPowerOffScreen == RICKY_POWER_OFF_BLANK) return BLANK;
-  if (rickyPowerOffScreen == RICKY_POWER_OFF_SAME) {
-    switch (rickyStandbyFace) {
-      case RICKY_STANDBY_PICTURE:
+#ifdef SAMOS_LEGACY_PRODUCT
+uint8_t CrossPointSettings::samSleepScreenMode() const {
+  if (samPowerOffScreen == SAM_POWER_OFF_BLANK) return BLANK;
+  if (samPowerOffScreen == SAM_POWER_OFF_SAME) {
+    switch (samStandbyFace) {
+      case SAM_STANDBY_PICTURE:
         return CUSTOM;
-      case RICKY_STANDBY_COVER:
+      case SAM_STANDBY_COVER:
         return COVER_CUSTOM;  // the book being read, else the picture, as Standby
-      case RICKY_STANDBY_KEEP_PAGE:
+      case SAM_STANDBY_KEEP_PAGE:
         return QUICK_RESUME;
       default:
         break;  // the calendar would show a clock that no longer runs

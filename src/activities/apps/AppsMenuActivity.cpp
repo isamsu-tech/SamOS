@@ -21,9 +21,9 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/inx_apps.h"
-#ifdef RICKYOS_PRODUCT
-#include "components/RickyAaIcons.h"
-#include "components/icons/rickyAppIcons.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/SamAaIcons.h"
+#include "components/icons/samAppIcons.h"
 #endif
 #include "fontIds.h"
 
@@ -49,7 +49,7 @@ constexpr AppEntry kAppEntries[] = {
     // Rows, same type per row: reading / audio / study /
     // leisure+time / tools / transfer+AI.
     {AppId::Reading, StrId::STR_SAM_READING, UIIcon::Book, nullptr},
-    {AppId::ReadingStats, StrId::STR_READING_STATS, UIIcon::ReadingStats, &ActivityManager::goToRickyReadingStats},
+    {AppId::ReadingStats, StrId::STR_READING_STATS, UIIcon::ReadingStats, &ActivityManager::goToSamReadingStats},
     {AppId::Music, StrId::STR_SAM_MUSIC, UIIcon::Apps, nullptr},  // openSelected: no auto-play from Apps
     {AppId::Recorder, StrId::STR_SAM_RECORDER, UIIcon::Apps, nullptr},  // openSelected: no auto-record from Apps
     {AppId::Dictionary, StrId::STR_SAM_DICTIONARY, UIIcon::Book, &ActivityManager::goToDictionary},
@@ -68,21 +68,21 @@ constexpr AppEntry kAppEntries[] = {
 #if defined(ENABLE_CHINESE_VERSION) && !defined(SAMOS_PRODUCT)
     {AppId::WeRead, StrId::STR_WEREAD_TITLE, UIIcon::WeRead, &ActivityManager::goToWeRead},
 #endif
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
     {AppId::AirPage, StrId::STR_AIRPAGE_TITLE, UIIcon::AirPage, &ActivityManager::goToAirPage},
 #endif
-#ifdef RICKYOS_PRODUCT
-    {AppId::ReadingStats, StrId::STR_READING_STATS, UIIcon::ReadingStats, &ActivityManager::goToRickyReadingStats},
+#ifdef SAMOS_LEGACY_PRODUCT
+    {AppId::ReadingStats, StrId::STR_READING_STATS, UIIcon::ReadingStats, &ActivityManager::goToSamReadingStats},
 #else
     {AppId::ReadingStats, StrId::STR_READING_STATS, UIIcon::ReadingStats, &ActivityManager::goToReadingStatsMenu},
 #endif
-#if !defined(RICKYOS_PRODUCT) || defined(SAMOS_PRODUCT)
+#if !defined(SAMOS_LEGACY_PRODUCT) || defined(SAMOS_PRODUCT)
     {AppId::Sudoku, StrId::STR_SUDOKU_TITLE, UIIcon::Sudoku, &ActivityManager::goToSudoku},
 #endif
 #ifndef SAMOS_PRODUCT
     {AppId::Gomoku, StrId::STR_GOMOKU_TITLE, UIIcon::Gomoku, &ActivityManager::goToGomoku},
 #endif
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
     {AppId::Sokoban, StrId::STR_SOKOBAN_TITLE, UIIcon::Sokoban, &ActivityManager::goToSokoban},
 #ifdef ENABLE_CHINESE_VERSION
     {AppId::ChineseChess, StrId::STR_CHINESE_CHESS_TITLE, UIIcon::ChineseChess, &ActivityManager::goToChineseChess},
@@ -96,12 +96,12 @@ constexpr AppEntry kAppEntries[] = {
 #ifndef SAMOS_PRODUCT
     {AppId::Calculator, StrId::STR_CALCULATOR_TITLE, UIIcon::Calculator, &ActivityManager::goToCalculator},
 #endif
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
     {AppId::Woodfish, StrId::STR_WOODFISH_TITLE, UIIcon::Woodfish, &ActivityManager::goToWoodfish},
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // The one entry for Standby & power off (not repeated in Settings).
-    {AppId::Standby, StrId::STR_RICKY_POWER_PAGE_TITLE, UIIcon::Standby, &ActivityManager::goToStandbySettings},
+    {AppId::Standby, StrId::STR_SAM_POWER_PAGE_TITLE, UIIcon::Standby, &ActivityManager::goToStandbySettings},
 #else
     {AppId::Standby, StrId::STR_STANDBY_TITLE, UIIcon::Standby, &ActivityManager::goToStandby},
 #endif
@@ -162,26 +162,26 @@ static_assert(appIndexForVisibleIndex(appBit(kAppEntries[1].id), 1) == 2,
 
 }  // namespace
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 namespace {
 // The product grid draws its own 56 px line icons (same system as the tab bar)
 // at native size; the stock 32 px pixel icons are only doubled, which looks coarse.
-const uint8_t* rickyAppIcon(const UIIcon icon) {
+const uint8_t* samAppIcon(const UIIcon icon) {
   switch (icon) {
     case UIIcon::Transfer:
-      return ricky_app_transfer_56;
+      return sam_app_transfer_56;
     case UIIcon::Opds:
-      return ricky_app_opds_56;
+      return sam_app_opds_56;
     case UIIcon::WeRead:
-      return ricky_app_weread_56;
+      return sam_app_weread_56;
     case UIIcon::ReadingStats:
-      return ricky_app_stats_56;
+      return sam_app_stats_56;
     case UIIcon::Gomoku:
-      return ricky_app_gomoku_56;
+      return sam_app_gomoku_56;
     case UIIcon::Calculator:
-      return ricky_app_calculator_56;
+      return sam_app_calculator_56;
     case UIIcon::Standby:
-      return ricky_app_standby_56;
+      return sam_app_standby_56;
     default:
       return nullptr;
   }
@@ -196,18 +196,18 @@ constexpr int kAppTileStroke = 3;
 constexpr int kAppPillWidth = kAppTileSize;  // the tile's footprint in the cell layout
 constexpr int kAppPillHeight = kAppTileSize;
 
-void drawRickyAppIcon(const GfxRenderer& renderer, const uint8_t* icon, const int x, const int y, const bool selected) {
-  const int tileX = x + (kRickyAppIconSize - kAppTileSize) / 2;
-  const int tileY = y + (kRickyAppIconSize - kAppTileSize) / 2;
+void drawSamLegacyAppIcon(const GfxRenderer& renderer, const uint8_t* icon, const int x, const int y, const bool selected) {
+  const int tileX = x + (kSamAppIconSize - kAppTileSize) / 2;
+  const int tileY = y + (kSamAppIconSize - kAppTileSize) / 2;
   if (selected) {
     renderer.fillRoundedRect(tileX, tileY, kAppTileSize, kAppTileSize, kAppTileRadius, Color::Black);
   } else {
     renderer.drawRoundedRect(tileX, tileY, kAppTileSize, kAppTileSize, kAppTileStroke, kAppTileRadius, true);
   }
-  if (RickyAaIcons::draw(renderer, icon, kRickyAppIconSize, kRickyAppIconSize, x, y, !selected)) return;
-  constexpr int rowBytes = (kRickyAppIconSize + 7) / 8;
-  for (int row = 0; row < kRickyAppIconSize; ++row) {
-    for (int column = 0; column < kRickyAppIconSize; ++column) {
+  if (SamAaIcons::draw(renderer, icon, kSamAppIconSize, kSamAppIconSize, x, y, !selected)) return;
+  constexpr int rowBytes = (kSamAppIconSize + 7) / 8;
+  for (int row = 0; row < kSamAppIconSize; ++row) {
+    for (int column = 0; column < kSamAppIconSize; ++column) {
       if ((icon[row * rowBytes + column / 8] & (0x80U >> (column % 8))) == 0)
         renderer.drawPixel(x + column, y + row, !selected);
     }
@@ -429,14 +429,14 @@ void AppsMenuActivity::drawIconGrid(const Rect& rect, const int visibleCount, co
     const std::string label =
         renderer.truncatedText(UI_10_FONT_ID, I18N.get(kAppEntries[appIndex].titleId), std::max(1, cell.width - 8));
     const int labelX = cell.x + (cell.width - renderer.getTextWidth(UI_10_FONT_ID, label.c_str())) / 2;
-#ifdef RICKYOS_PRODUCT
-    if (const uint8_t* icon = rickyAppIcon(kAppEntries[appIndex].icon)) {
+#ifdef SAMOS_LEGACY_PRODUCT
+    if (const uint8_t* icon = samAppIcon(kAppEntries[appIndex].icon)) {
       // Lay out the capsule's height so a selected tile never crowds its label.
       constexpr int labelGap = 12;
       const int blockTop = cell.y + std::max(8, (cell.height - kAppPillHeight - labelGap - lineHeight) / 2);
-      const int iconX = cell.x + (cell.width - kRickyAppIconSize) / 2;
-      const int iconY = blockTop + (kAppPillHeight - kRickyAppIconSize) / 2;
-      drawRickyAppIcon(renderer, icon, iconX, iconY, isSelected);
+      const int iconX = cell.x + (cell.width - kSamAppIconSize) / 2;
+      const int iconY = blockTop + (kAppPillHeight - kSamAppIconSize) / 2;
+      drawSamLegacyAppIcon(renderer, icon, iconX, iconY, isSelected);
       renderer.drawText(UI_10_FONT_ID, labelX, blockTop + kAppPillHeight + labelGap, label.c_str(), true);
       continue;
     }
@@ -697,7 +697,7 @@ Rect AppsMenuActivity::samNoticeRect() const {
 
 void AppsMenuActivity::drawSamCell(const int index, const bool focused) const {
   // Rounded-rectangle cards in two columns, same style as the settings
-  // grid (RickyPageUi::card: radius 12, white fill, black outline 2px,
+  // grid (SamPageUi::card: radius 12, white fill, black outline 2px,
   // 3px when focused; v2.5 replaced the slanted trapezoid cells).
   // samCellRect stays the touch/focus geometry; the card only insets the
   // inner edge so the two columns keep a 12px gutter while the outer

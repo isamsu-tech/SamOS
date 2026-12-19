@@ -161,7 +161,7 @@ class EpubReaderActivity final : public ReaderActivity {
   memory::ByteBuffer pageCacheLsb_[kPageCacheSlots];
   memory::ByteBuffer pageCacheMsb_[kPageCacheSlots];
   memory::ByteBuffer pageCacheStash_[kPageCacheSlots];
-  // RickyOS: a finished 16-level page (4bpp) for slots built on the native path.
+  // SamOS: a finished 16-level page (4bpp) for slots built on the native path.
   memory::ByteBuffer pageCache16_[kPageCacheSlots];
   bool pageCacheIs16_[kPageCacheSlots] = {};
   ReaderPageCache pageCache_[kPageCacheSlots];
@@ -184,7 +184,7 @@ class EpubReaderActivity final : public ReaderActivity {
 #endif
 
   bool pageCacheEligible() const;
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   bool nativeGray16Page(const Page& page) const;
 #endif
   ReaderPageCacheKey pageCacheKey(int page, int top, int right, int bottom, int left) const;
@@ -192,7 +192,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void renderIdle(uint32_t generation) override;
   // Build one page into one cache slot; only called from renderIdle().
   bool buildPageCacheSlot(int slot, const ReaderPageCacheKey& key, uint32_t generation, Section* source = nullptr);
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
   void prefetchNextChapter(const ReaderPageCacheKey& layout, uint32_t generation);
 #endif
   void freePageCache();
@@ -557,7 +557,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // failed Epub itself does not outlive loadBook().
   std::string loadProtectionError;
   bool legacyProgressPending = false;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   bool markdownProgressPending_ = false;
 #endif
 

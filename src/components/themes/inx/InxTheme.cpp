@@ -1,5 +1,5 @@
-#ifdef RICKYOS_PRODUCT
-#include "components/RickyAaIcons.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/SamAaIcons.h"
 #endif
 #include <GfxRenderer.h>
 #include <HalGPIO.h>
@@ -17,9 +17,9 @@
 #include "components/UITheme.h"
 #include "components/UiAppHelpers.h"
 #include "components/icons/inx_apps.h"
-#ifdef RICKYOS_PRODUCT
-#include "components/RickyPageLayout.h"
-#include "components/icons/rickyNavigationIcons.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/SamPageLayout.h"
+#include "components/icons/samNavigationIcons.h"
 #elif defined(CROSSMUX_UI_PROFILE_HIGH_DPI)
 #include "components/icons/uiChromeIcons.h"
 #else
@@ -29,7 +29,7 @@
 #include "util/TimeUtils.h"
 
 namespace {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // The product tab bar: 40 px icons drawn with ~2.5 px round strokes over small labels;
 // the selected tab reverses its icon inside an ink capsule.
 constexpr int kIconSize = 40;
@@ -68,19 +68,19 @@ const char* hintLabel(const char* label) {
 }
 
 const uint8_t* iconForTab(const MainTab tab) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // By tab, not by position: MainTabs::values sets the order.
   switch (tab) {
     case MainTab::Recent:
-      return ricky_nav_home_40;
+      return sam_nav_home_40;
     case MainTab::Library:
-      return ricky_nav_library_40;
+      return sam_nav_library_40;
     case MainTab::Apps:
-      return ricky_nav_apps_40;
+      return sam_nav_apps_40;
     case MainTab::StorageFiles:
-      return ricky_nav_storage_40;
+      return sam_nav_storage_40;
     case MainTab::Settings:
-      return ricky_nav_settings_40;
+      return sam_nav_settings_40;
     default:
       return nullptr;
   }
@@ -125,8 +125,8 @@ const uint8_t* iconForTab(const MainTab tab) {
 }
 
 void drawInxIcon(const GfxRenderer& renderer, const uint8_t* icon, const int x, const int y) {
-#ifdef RICKYOS_PRODUCT
-  if (RickyAaIcons::draw(renderer, icon, kIconSize, kIconSize, x, y, true)) return;
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (SamAaIcons::draw(renderer, icon, kIconSize, kIconSize, x, y, true)) return;
 #endif
   constexpr int rowBytes = (kIconSize + 7) / 8;
   for (int row = 0; row < kIconSize; ++row) {
@@ -137,7 +137,7 @@ void drawInxIcon(const GfxRenderer& renderer, const uint8_t* icon, const int x, 
   }
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // Selected tab: an ink capsule with the icon knocked out in paper white. Pure
 // 1-bit, so it stays crisp under the fast refresh the tab bar uses.
 // `maxWidth` is the tab cell; a narrow screen shrinks the capsule, never below the icon.
@@ -147,7 +147,7 @@ void drawSelectedInxIcon(const GfxRenderer& renderer, const uint8_t* icon, const
   const int pillX = iconX + (kIconSize - pillWidth) / 2;
   const int pillY = iconY + (kIconSize - kPillHeight) / 2;
   renderer.fillRoundedRect(pillX, pillY, pillWidth, kPillHeight, kPillHeight / 2, Color::Black);
-  if (RickyAaIcons::draw(renderer, icon, kIconSize, kIconSize, iconX, iconY, false)) return;
+  if (SamAaIcons::draw(renderer, icon, kIconSize, kIconSize, iconX, iconY, false)) return;
   constexpr int rowBytes = (kIconSize + 7) / 8;
   for (int row = 0; row < kIconSize; ++row) {
     for (int column = 0; column < kIconSize; ++column) {
@@ -165,7 +165,7 @@ void drawDottedSeparator(const GfxRenderer& renderer, const int x, const int y, 
 
 void InxTheme::drawHeader(const GfxRenderer& renderer, const Rect rect, const char* title, const char* subtitle,
                           const bool backButton) const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Product-wide hierarchical navigation: pushed touch pages need the same
   // visible Back target and title reserve as the shared FreeInkUI header.
   if (backButton && gpio.hasTouch()) {
@@ -517,13 +517,13 @@ void InxTheme::drawOptionPopup(const GfxRenderer& renderer, const char* title, c
 
 void InxTheme::drawMainTabBar(const GfxRenderer& renderer, const Rect rect, const MainTab selected) const {
   renderer.fillRect(rect.x, rect.y, rect.width, rect.height, false);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool tabsAtBottom = SETTINGS.inxTabPosition == CrossPointSettings::INX_TAB_BOTTOM;
   const int separatorY = tabsAtBottom ? rect.y : rect.y + rect.height - 1;
   renderer.fillRect(rect.x, separatorY, rect.width, 1, true);
   // Rows are laid out for the capsule so it never touches the separator or labels.
   const int labelHeight = renderer.getLineHeight(SMALL_FONT_ID);
-  auto rows = RickyPageLayout::navigationRows(rect, kPillHeight, labelHeight);
+  auto rows = SamPageLayout::navigationRows(rect, kPillHeight, labelHeight);
   rows.iconY += (kPillHeight - kIconSize) / 2;
   // Lift both rows so the labels clear the screen bottom (v2.4): on the
   // 86px bar navigationRows() bottoms out at its 4px minimum padding,
@@ -549,13 +549,13 @@ void InxTheme::drawMainTabBar(const GfxRenderer& renderer, const Rect rect, cons
   const auto labelFor = [](const MainTab tab) {
     switch (tab) {
       case MainTab::Recent:
-        return StrId::STR_RICKY_NAV_HOME;
+        return StrId::STR_SAM_NAV_HOME;
       case MainTab::Library:
         return StrId::STR_LIBRARY;
       case MainTab::Apps:
         return StrId::STR_APPS_TITLE;
       case MainTab::StorageFiles:
-        return StrId::STR_RICKY_STORAGE;
+        return StrId::STR_SAM_STORAGE;
       default:
         return StrId::STR_SETTINGS_TITLE;
     }

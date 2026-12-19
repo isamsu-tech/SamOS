@@ -70,10 +70,10 @@ StandbyRetention standbyRetention() {
 // is logged here; a returned hook means the PMU never cut the rail, and the SDK
 // then idles instead of sleeping.
 void readPicoHostShutdown() {
-#ifdef RICKYOS_PRODUCT
-  // RickyOS power-off is the real off (the reference firmware's APP_SLEEP_OFF): the
+#ifdef SAMOS_LEGACY_PRODUCT
+  // SamOS power-off is the real off (the reference firmware's APP_SLEEP_OFF): the
   // side key has to be held about a second to turn it back on. Soft sleep woke on a
-  // short press, which RickyOS uses for Standby.
+  // short press, which SamOS uses for Standby.
   if (BoardReadPico::pmuPowerOff()) return;
   LOG_ERR("PWR", "PMU power-off handoff failed; trying soft sleep");
   if (BoardReadPico::pmuSoftSleep()) return;
@@ -130,7 +130,7 @@ HalPowerManager::LightSleepWakeReason lightSleepReadPico(const uint32_t seconds)
   // Release a pending assertion first: the expander's INT# is open-drain and NOT
   // latched, and reading its Input register is what releases it (fca9555.h).
   // Leaving a stale low on the line would end the sleep immediately.
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Presses so far were already read as key levels; drop their PMU events so its
   // interrupt line releases and the next press changes INT# again. Left queued,
   // the full FIFO holds that line and no press can end the sleep. The newest event
@@ -176,7 +176,7 @@ HalPowerManager::LightSleepWakeReason lightSleepReadPico(const uint32_t seconds)
     return LightSleepWakeReason::Failed;
   }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // The PMU's key event is authoritative, whatever ended the sleep: a press can
   // also land just before a timer wake (read_pico main/sleep.c does the same).
   const bool wakePress = BoardReadPico::takePmuKeyPress(keyDown, lastIdBeforeSleep);

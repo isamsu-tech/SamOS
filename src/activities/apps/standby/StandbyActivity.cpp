@@ -30,14 +30,14 @@
 #include "ChineseCalendarFace.h"
 #endif
 #include "SloppyClockFace.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "CalendarClockFace.h"
 #include "KeepPageFace.h"
-#include "RickyWallpaperDownloadActivity.h"
+#include "SamWallpaperDownloadActivity.h"
 #include "WallpaperFace.h"
 #include "activities/home/FileBrowserActivity.h"
 #include "activities/util/ImageViewerActivity.h"
-#include "util/RickyStorageLayout.h"
+#include "util/SamStorageLayout.h"
 #endif
 #include "StandbyDiag.h"
 #include "StandbyTime.h"
@@ -64,14 +64,14 @@ struct FaceEntry {
   bool (*isAvailable)(int sw, int sh);
 };
 constexpr FaceEntry kFaces[] = {
-#ifdef RICKYOS_PRODUCT
-    // RickyOS Standby is the picture or the book's cover, the desk calendar clock, or
-    // the page left as it was (rickyStandbyFace); the stock clock faces are not offered.
+#ifdef SAMOS_LEGACY_PRODUCT
+    // SamOS Standby is the picture or the book's cover, the desk calendar clock, or
+    // the page left as it was (samStandbyFace); the stock clock faces are not offered.
     {[]() -> std::unique_ptr<StandbyFace> {
-       switch (SETTINGS.rickyStandbyFace) {
-         case CrossPointSettings::RICKY_STANDBY_CALENDAR:
+       switch (SETTINGS.samStandbyFace) {
+         case CrossPointSettings::SAM_STANDBY_CALENDAR:
            return makeUniqueNoThrow<CalendarClockFace>();
-         case CrossPointSettings::RICKY_STANDBY_KEEP_PAGE:
+         case CrossPointSettings::SAM_STANDBY_KEEP_PAGE:
            return makeUniqueNoThrow<KeepPageFace>();
          default:
            return makeUniqueNoThrow<WallpaperFace>();  // the picture, or the cover
@@ -143,12 +143,12 @@ void StandbyActivity::onEnter() {
 #if CROSSPOINT_EMULATED == 0
   HalPowerManager::beginStandbyKeyWatch();
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // The calendar clock stands on its side, the keys under the screen to the left: the
   // portrait bottom is the panel's right edge, which LandscapeClockwise puts at x = 0
   // (the reader's 横屏（顺时针）). Only Standby turns; the orientation is restored on exit.
   savedOrientation_ = renderer.getOrientation();
-  if (SETTINGS.rickyStandbyFace == CrossPointSettings::RICKY_STANDBY_CALENDAR) {
+  if (SETTINGS.samStandbyFace == CrossPointSettings::SAM_STANDBY_CALENDAR) {
     renderer.setOrientation(GfxRenderer::Orientation::LandscapeClockwise);
   }
 #endif
@@ -168,7 +168,7 @@ void StandbyActivity::onEnter() {
     return;
   }
   currentFace_->onEnter();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // The picture is the whole screen from the start: no title, battery or face dots.
   mode_ = DisplayMode::Immersive;
   drewFrame_ = false;
@@ -176,7 +176,7 @@ void StandbyActivity::onEnter() {
   mode_ = DisplayMode::Normal;
 #endif
   lastInputMs_ = millis();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   enteredMs_ = millis();
 #endif
   // A face without a clock or date never needs the WiFi sync (nor its prompt).
@@ -203,7 +203,7 @@ void StandbyActivity::onExit() {
     currentFace_->onExit();
     currentFace_.reset();
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // The panel holds a 16-gray picture the B/W proxy only approximates. The next page
   // refreshes differentially against that proxy, so pixels it thinks unchanged would
   // keep the picture's grays under the new page; a full refresh clears them.
@@ -458,7 +458,7 @@ bool StandbyActivity::tryLightSleep(const uint32_t idleMs) {
   const bool syncActive = syncState_ != SyncState::Idle;
   const bool wifiActive = WiFi.getMode() != WIFI_MODE_NULL;
   const bool hardwareAllowed = powerManager.canStandbyLightSleep(gpio);
-#ifdef RICKYOS_STANDBY_DIAG
+#ifdef SAMOS_STANDBY_DIAG
   const bool usbBlocks = false;  // diag: light-sleep with the cable in, to watch the wake
 #else
   const bool usbBlocks = gpio.isUsbConnected();
@@ -479,7 +479,7 @@ bool StandbyActivity::tryLightSleep(const uint32_t idleMs) {
       processFaceTick(true);
       return true;
     case HalPowerManager::LightSleepWakeReason::PowerButton:
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // A short press, already over before main.cpp's key poll could see it: leave
       // Standby, as that press does while awake.
       lastInputMs_ = millis();
@@ -488,7 +488,7 @@ bool StandbyActivity::tryLightSleep(const uint32_t idleMs) {
       return true;
 #endif
     case HalPowerManager::LightSleepWakeReason::PowerButtonHeld:
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
       mode_ = DisplayMode::Normal;
 #endif
       // Still down: main.cpp finishes it (release = leave Standby, hold = power off).
@@ -514,7 +514,7 @@ void StandbyActivity::loop() {
   // header tap): at rest a screen touch must not leave Standby, only a real
   // Back key (physical or BLE) does, alongside the side power key in main.cpp.
   if (!mappedInput.wasBackGesture() && mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // The middle-key shortcut controls both entry and exit. Consume a disabled
     // Back release here; the independent side power key can still wake Standby.
     if (SETTINGS.standbyShortcutEnabled) {
@@ -527,7 +527,7 @@ void StandbyActivity::loop() {
     return;
   }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // One picture, always full screen: no face switching, paging or inverse. A tap
   // or Confirm only matters while there is no picture yet.
   int tapX = 0;
@@ -540,7 +540,7 @@ void StandbyActivity::loop() {
       if (action == StandbyFace::PictureAction::Choose) openPicturePicker();
       // The downloader restarts to Home when it is done, like the font downloader.
       if (action == StandbyFace::PictureAction::Download &&
-          !startActivityForResultWith<RickyWallpaperDownloadActivity>([this](const ActivityResult&) {
+          !startActivityForResultWith<SamWallpaperDownloadActivity>([this](const ActivityResult&) {
             if (currentFace_) currentFace_->onEnter();
             requestUpdate();
           })) {
@@ -673,7 +673,7 @@ void StandbyActivity::loop() {
 
 void StandbyActivity::render(RenderLock&&) {
   if (!currentFace_) return;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   {
     int top = 0, right = 0, bottom = 0, left = 0;
     renderer.getOrientedViewableTRBL(&top, &right, &bottom, &left);
@@ -782,7 +782,7 @@ void StandbyActivity::applyGrayscalePass(const Rect& viewport) {
   renderer.restoreBwBuffer();
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // Same flow as Settings → Power & Standby → Choose Standby Image: an image picker
 // in /images, then a preview whose Set action installs /sleep.bmp.
 void StandbyActivity::openPicturePicker(const std::string& folder) {

@@ -891,7 +891,7 @@ void TextSettingsActivity::finishFinalFont(const bool accepted) {
   }
   const auto* file = fontFileForFamily(currentFamilyIndex_, SETTINGS.fontPointSize);
   const auto check = file ? SdCardFontCache::preflight(file->path.c_str()) : SdCardFontCache::Result::InvalidFont;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (check == SdCardFontCache::Result::TooLarge) {
     LOG_DBG("FSET", "Font exceeds cache capacity; keeping SD backend");
     completeExit();

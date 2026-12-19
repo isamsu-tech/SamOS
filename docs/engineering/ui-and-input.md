@@ -114,7 +114,7 @@ Grid, and to INX Recent while focus is on the tabs. All use
 The shortcut defaults to off on first boot, after restoring system settings, or
 when the saved settings omit this key. Existing saved On/Off values are preserved;
 users can enable it in Display settings.
-RickyOS 1.1.5 ties the product Standby Back-release exit to that same switch.
+SamOS 1.1.5 ties the product Standby Back-release exit to that same switch.
 With the middle-key shortcut off, Back cannot enter Standby from Home or leave
 Standby; its release is consumed without navigating the resumed page. Turning
 it on restores both actions. The side power key, automatic standby and explicit
@@ -250,7 +250,7 @@ framebuffer or SD font is needed.
 The default sleep screen is Light. Existing saved sleep-screen selections are
 preserved; the default applies when no selection has been saved.
 
-RickyOS cold boot paints its complete logo once with FULL_REFRESH, without
+SamOS cold boot paints its complete logo once with FULL_REFRESH, without
 an animation, forced dwell, or version footer. Normal wake and PostOTA retain
 their distinct paths. Product Quick Resume overlays a small localized Standby
 badge at the oriented safe area's bottom-right, reusing the retained framebuffer.
@@ -337,8 +337,8 @@ shared icon assets and other themes remain unchanged.
 
 INX SDK layout compatibility and regression coverage: [INX theme compatibility](inx-theme-compatibility.md).
 
-RickyOS product main pages use category cards for Storage and the Settings
-root, with shared drawing/hit geometry in `RickyPageLayout` / `RickyPageUi`.
+SamOS product main pages use category cards for Storage and the Settings
+root, with shared drawing/hit geometry in `SamPageLayout` / `SamPageUi`.
 Each uses the existing `ListNav` virtual viewport (six items) for button
 selection; no second gesture owner or framebuffer is introduced. Settings
 child pages remain lists with enter/back navigation. Product Library uses a
@@ -347,7 +347,7 @@ The configurable Home phrase uses a two-line reservation and defaults when its
 bounded settings field is empty. Product cover placeholders draw real titles
 when there is no usable cover bitmap; stock placeholder art is unchanged.
 
-The RickyOS product's advertised visual chrome differs from stock INX: it uses
+The SamOS product's advertised visual chrome differs from stock INX: it uses
 native thin-line icons plus localized names in a 116 px high-DPI (86 px normal)
 bar with a gray rule, and a heavier active name instead of the stock top marker.
 The active icon expands existing ink by a bounded 2 px high-DPI (1 px normal)
@@ -384,7 +384,7 @@ Library has no books/folders footer, and Storage has no intro or category
 descriptions. Their layout reservations are removed too; the editable phrase,
 category names, page counters and missing-folder feedback remain functional.
 
-RickyOS fixes the product UI to its customized INX renderer. Its shared settings
+SamOS fixes the product UI to its customized INX renderer. Its shared settings
 catalog omits theme, Home/Library/Apps layout and tab-position rows. Product
 loading and theme selection/reload enforce INX, Flow Home, icon Library/Apps,
 and bottom navigation. JSON loading normalizes historical values and requests

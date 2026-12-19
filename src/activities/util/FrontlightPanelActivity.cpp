@@ -19,7 +19,7 @@
 #include "components/UIThemeTokens.h"
 #include "components/icons/customListIcons.h"
 #include "components/icons/listIcons.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <BleKeyboardHost.h>
 #include <WiFi.h>
 
@@ -29,8 +29,8 @@
 #include "activities/RenderLock.h"
 #include "activities/apps/standby/StandbyActivity.h"
 #include "activities/settings/BluetoothSettingsActivity.h"
-#include "components/RickyPageUi.h"
-#include "components/icons/rickyPageIcons.h"
+#include "components/SamPageUi.h"
+#include "components/icons/samPageIcons.h"
 #include "util/ScreenshotUtil.h"
 #include "util/TimeUtils.h"
 #include <esp_system.h>
@@ -75,7 +75,7 @@ uint8_t percentFromPermille(const int16_t permille) {
 FrontlightPanelActivity::FrontlightPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                  const bool overReader)
     : Activity("FrontlightPanel", renderer, mappedInput), UiAppHost(renderer, true) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   this->overReader = overReader;
 #else
   (void)overReader;
@@ -108,9 +108,9 @@ void FrontlightPanelActivity::onEnter() {
   }
 
   resetUi();
-  // The host app holds six handlers (UiAppHost); RickyOS boards have no frontlight
+  // The host app holds six handlers (UiAppHost); SamOS boards have no frontlight
   // and route every control through the tile action.
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (!Frontlight.present()) {
     app.on(ACTION_TILE, &FrontlightPanelActivity::onTileEvent, this);
     app.setScreen(&FrontlightPanelActivity::panelScreen, this);
@@ -196,8 +196,8 @@ void FrontlightPanelActivity::onTileEvent(const fui::ActionEvent& event, void* u
 }
 
 void FrontlightPanelActivity::runTile(const int idx) {
-#ifdef RICKYOS_PRODUCT
-  runRickyTile(static_cast<Tile>(idx));
+#ifdef SAMOS_LEGACY_PRODUCT
+  runSamTile(static_cast<Tile>(idx));
   return;
 #endif
   switch (idx) {
@@ -284,7 +284,7 @@ bool FrontlightPanelActivity::handleHomeGesture() {
 }
 
 void FrontlightPanelActivity::loop() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (overReader && pollPageTurner()) return;  // connected: panel closed itself
 #endif
   const auto touch = routeTouch(mappedInput, false, /*routeHeld=*/true);
@@ -331,8 +331,8 @@ void FrontlightPanelActivity::loop() {
 }
 
 int FrontlightPanelActivity::computePanelBottom() const {
-#ifdef RICKYOS_PRODUCT
-  if (!Frontlight.present()) return rickyPanelHeight();
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (!Frontlight.present()) return samPanelHeight();
 #endif
   const auto tokens = uiThemeTokens(uiTarget, true);
   const auto& metrics = uiThemeMetrics(true);
@@ -399,8 +399,8 @@ void FrontlightPanelActivity::addSliderRow(UiScreen& screen, const char* label, 
 }
 
 void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
-#ifdef RICKYOS_PRODUCT
-  buildRickyPanel(screen);
+#ifdef SAMOS_LEGACY_PRODUCT
+  buildSamPanel(screen);
   return;
 #endif
   const auto& theme = screen.theme();
@@ -475,7 +475,7 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
   }
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 namespace {
 // Round actions: a circle per column, the label under it.
 constexpr int16_t kActionDiameter = 96;
@@ -485,7 +485,7 @@ constexpr int kActionColumns = 4;
 constexpr int kRefreshPages[] = {1, 5, 10, 15, 30, 0};
 }  // namespace
 
-void FrontlightPanelActivity::runRickyTile(const Tile tile) {
+void FrontlightPanelActivity::runSamTile(const Tile tile) {
   switch (tile) {
     case Tile::Night:
       SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
@@ -624,7 +624,7 @@ bool FrontlightPanelActivity::pollPageTurner() {
 #endif
   // Repaint only when the tile's shown state actually changed (e.g. an
   // auto-reconnect landing while the panel is open); bleShownState is seeded
-  // by buildRickyPanel() on every render.
+  // by buildSamPanel() on every render.
   const int state = static_cast<int>(bleTileState());
   if (bleShownState >= 0 && state != bleShownState) requestUpdate();
   return false;
@@ -637,8 +637,8 @@ void FrontlightPanelActivity::cycleCleanRefresh() {
   requestUpdate();
 }
 
-// Mirrors buildRickyPanel() band by band so the sheet is sized before it is drawn.
-int FrontlightPanelActivity::rickyPanelHeight() const {
+// Mirrors buildSamPanel() band by band so the sheet is sized before it is drawn.
+int FrontlightPanelActivity::samPanelHeight() const {
   const auto tokens = uiThemeTokens(uiTarget, true);
   const auto& metrics = uiThemeMetrics(true);
   const int small = uiTarget.lineHeight(tokens.smallText.font);
@@ -696,7 +696,7 @@ void FrontlightPanelActivity::roundActionRow(UiScreen& screen, const RoundAction
   }
 }
 
-void FrontlightPanelActivity::buildRickyPanel(UiScreen& screen) {
+void FrontlightPanelActivity::buildSamPanel(UiScreen& screen) {
   const auto& theme = screen.theme();
   fui::SheetProps sheetProps;
   sheetProps.grabberMargin = theme.spaceLg;
@@ -704,7 +704,7 @@ void FrontlightPanelActivity::buildRickyPanel(UiScreen& screen) {
   screen.sheet(sheetProps, static_cast<int16_t>(panelBottom));
   screen.insetContent(fui::Insets{0, theme.spaceLg, 0, theme.spaceLg});
   auto& target = screen.target();
-  RickyPageUi::Bold bold(renderer, 1);
+  SamPageUi::Bold bold(renderer, 1);
   auto small = theme.smallText;
   small.maxLines = 1;
   const int16_t smallHeight = target.lineHeight(theme.smallText.font);
@@ -741,11 +741,11 @@ void FrontlightPanelActivity::buildRickyPanel(UiScreen& screen) {
     static constexpr StrId weekdays[] = {
         StrId::STR_CAL_WEEKDAY_SUN, StrId::STR_CAL_WEEKDAY_MON, StrId::STR_CAL_WEEKDAY_TUE, StrId::STR_CAL_WEEKDAY_WED,
         StrId::STR_CAL_WEEKDAY_THU, StrId::STR_CAL_WEEKDAY_FRI, StrId::STR_CAL_WEEKDAY_SAT};
-    snprintf(date, sizeof(date), tr(STR_RICKY_HOME_DATE), static_cast<unsigned>(local.tm_mon + 1),
+    snprintf(date, sizeof(date), tr(STR_SAM_LEGACY_HOME_DATE), static_cast<unsigned>(local.tm_mon + 1),
              static_cast<unsigned>(local.tm_mday), I18N.get(weekdays[std::clamp(local.tm_wday, 0, 6)]));
   }
   char today[40];
-  snprintf(today, sizeof(today), tr(STR_RICKY_HOME_TODAY),
+  snprintf(today, sizeof(today), tr(STR_SAM_HOME_TODAY),
            static_cast<unsigned>(READING_STATS.getTodayReadingMs() / 60000));
   snprintf(infoText, sizeof(infoText), haveTime ? "%s · %s" : "%s%s", date, today);
   target.text(screen.takeTop(smallHeight, 0), infoText, small);
@@ -762,32 +762,32 @@ void FrontlightPanelActivity::buildRickyPanel(UiScreen& screen) {
   rule();
   const bool night = SETTINGS.screenInverted != 0;
   const RoundAction common[] = {
-      {Tile::Night, &icon_ricky_night_40, tr(STR_NIGHT_MODE), night},
-      {Tile::Refresh, &icon_ricky_refresh_40, tr(STR_FORCE_REFRESH), false},
-      {Tile::Standby, &icon_ricky_standby_40, tr(STR_RICKY_STANDBY_NOW), false},
-      {Tile::Transfer, &icon_ricky_transfer_40, tr(STR_FILE_TRANSFER), false},
+      {Tile::Night, &icon_sam_night_40, tr(STR_NIGHT_MODE), night},
+      {Tile::Refresh, &icon_sam_refresh_40, tr(STR_FORCE_REFRESH), false},
+      {Tile::Standby, &icon_sam_standby_40, tr(STR_SAM_STANDBY_NOW), false},
+      {Tile::Transfer, &icon_sam_transfer_40, tr(STR_FILE_TRANSFER), false},
   };
   roundActionRow(screen, common, static_cast<int>(std::size(common)));
   screen.spacer(theme.spaceLg);
   const RoundAction capture[] = {
-      {Tile::Screenshot, &icon_ricky_images_40, tr(STR_SCREENSHOT_BUTTON), false},
-      {Tile::Reboot, &icon_ricky_power_40, tr(STR_SAM_QUICK_REBOOT), false},
+      {Tile::Screenshot, &icon_sam_images_40, tr(STR_SCREENSHOT_BUTTON), false},
+      {Tile::Reboot, &icon_sam_power_40, tr(STR_SAM_QUICK_REBOOT), false},
   };
   roundActionRow(screen, capture, static_cast<int>(std::size(capture)));
 
   if (!overReader) return;
   // Reading: only over a book, where each of these changes the page underneath.
   rule();
-  target.text(screen.takeTop(smallHeight, theme.spaceMd), tr(STR_RICKY_CC_READING), small);
+  target.text(screen.takeTop(smallHeight, theme.spaceMd), tr(STR_SAM_CC_READING), small);
   static constexpr StrId kOrientNames[4] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW,
                                             StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};
   const uint8_t orientation = SETTINGS.orientation % 4;
   const bool portrait = orientation == 0 || orientation == 2;
   const int refreshIndex = std::min<int>(SETTINGS.refreshFrequency, static_cast<int>(std::size(kRefreshPages)) - 1);
   if (kRefreshPages[refreshIndex] == 0) {
-    snprintf(refreshText, sizeof(refreshText), "%s", tr(STR_RICKY_CC_FULL_REFRESH_OFF));
+    snprintf(refreshText, sizeof(refreshText), "%s", tr(STR_SAM_CC_FULL_REFRESH_OFF));
   } else {
-    snprintf(refreshText, sizeof(refreshText), tr(STR_RICKY_CC_FULL_REFRESH), kRefreshPages[refreshIndex]);
+    snprintf(refreshText, sizeof(refreshText), tr(STR_SAM_CC_FULL_REFRESH), kRefreshPages[refreshIndex]);
   }
   // Page turner: the label carries the live state (connect / connecting /
   // connected / failed) and the disc fills once connected.
@@ -801,10 +801,10 @@ void FrontlightPanelActivity::buildRickyPanel(UiScreen& screen) {
   else if (bleState == BleTileState::Failed)
     bleLabel = tr(STR_BT_CONNECTION_FAILED);
   const RoundAction reading[] = {
-      {Tile::Orientation, portrait ? &icon_ricky_portrait_40 : &icon_ricky_landscape_40,
+      {Tile::Orientation, portrait ? &icon_sam_portrait_40 : &icon_sam_landscape_40,
        I18N.get(kOrientNames[orientation]), false},
-      {Tile::Clean, &icon_ricky_clean_40, refreshText, false},
-      {Tile::PageTurner, &icon_ricky_bluetooth_40, bleLabel, bleState == BleTileState::Connected},
+      {Tile::Clean, &icon_sam_clean_40, refreshText, false},
+      {Tile::PageTurner, &icon_sam_bluetooth_40, bleLabel, bleState == BleTileState::Connected},
   };
   roundActionRow(screen, reading, static_cast<int>(std::size(reading)));
 }

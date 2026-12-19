@@ -128,10 +128,10 @@ bool isValidPngHeader(HalFile& file) {
          supportedBitDepth && supportedColorType && compression == 0 && filter == 0 && interlace == 0;
 }
 
-// RickyOS derives the power-off screen from its Standby and power-off choices.
+// SamOS derives the power-off screen from its Standby and power-off choices.
 uint8_t sleepScreenMode() {
-#ifdef RICKYOS_PRODUCT
-  return SETTINGS.rickySleepScreenMode();
+#ifdef SAMOS_LEGACY_PRODUCT
+  return SETTINGS.samSleepScreenMode();
 #else
   return SETTINGS.sleepScreen;
 #endif
@@ -140,8 +140,8 @@ uint8_t sleepScreenMode() {
 // The picture or cover Standby showed stays on after power-off; a small label says the
 // device is off, so it is not mistaken for Standby (which a short press would leave).
 bool marksPowerOff() {
-#ifdef RICKYOS_PRODUCT
-  return SETTINGS.rickyPowerOffScreen == CrossPointSettings::RICKY_POWER_OFF_SAME;
+#ifdef SAMOS_LEGACY_PRODUCT
+  return SETTINGS.samPowerOffScreen == CrossPointSettings::SAM_POWER_OFF_SAME;
 #else
   return false;
 #endif
@@ -525,7 +525,7 @@ void releaseSdFontCachesForDecode(const GfxRenderer& renderer) {
 void SleepActivity::onEnter() {
   Activity::onEnter();
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // One source of truth: the Standby page's screen mode. The separate "keep the page on
   // automatic sleep" switch could stay on after the mode changed and override it.
   const bool renderQuickResume = sleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME;
@@ -570,7 +570,7 @@ void SleepActivity::onEnter() {
     return renderTransparentCustomSleepScreen();
   }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool defaultScene = sleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::LIGHT ||
                             sleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::DARK;
   if (defaultScene) {
@@ -582,7 +582,7 @@ void SleepActivity::onEnter() {
     (void)fromTimeout;
 #else
     if (!fromTimeout) {
-      GUI.drawRickyPowerScreen(renderer, true, true);
+      GUI.drawSamPowerScreen(renderer, true, true);
       if (sleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::DARK) renderer.invertScreen();
       renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     }
@@ -645,7 +645,7 @@ void SleepActivity::onEnter() {
     case (CrossPointSettings::SLEEP_SCREEN_MODE::COVER):
       return renderCoverSleepScreen();
     case (CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM):
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // Like the Standby cover: the book being read wherever power-off came from.
       return renderCoverSleepScreen();
 #endif
@@ -708,7 +708,7 @@ void SleepActivity::renderCustomSleepScreen() const {
   // default standby picture, not the shutdown calligraphy.
   renderer.clearScreen();
   SamDefaultImage::drawStandby(renderer, Rect{0, 0, renderer.getScreenWidth(), renderer.getScreenHeight()});
-  if (marksPowerOff()) GUI.drawRickyStandbyIndicator(renderer, true);
+  if (marksPowerOff()) GUI.drawSamStandbyIndicator(renderer, true);
   sam::barcode::drawOverlay(renderer, Rect{0, 0, renderer.getScreenWidth(), renderer.getScreenHeight()},
                             SETTINGS.samBarcodeText);
   renderer.displayBuffer(HalDisplay::HALF_REFRESH);
@@ -722,8 +722,8 @@ void SleepActivity::renderCustomSleepScreen() const {
 // sequence, used once for the sleep image. It never runs the multi-flash GC
 // waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
 void SleepActivity::renderDefaultSleepScreen() const {
-#ifdef RICKYOS_PRODUCT
-  GUI.drawRickyPowerScreen(renderer, true, false);
+#ifdef SAMOS_LEGACY_PRODUCT
+  GUI.drawSamPowerScreen(renderer, true, false);
 #else
   GUI.drawSplash(renderer, tr(STR_SLEEPING));
 #endif
@@ -763,9 +763,9 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER) {
     bool displayed =
         renderer.beginGrayscale16() && renderer.drawBitmapGrayscale16(bitmap, x, y, pageWidth, pageHeight, cropX, cropY);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     if (displayed && marksPowerOff()) {
-      const Rect badge = GUI.drawRickyStandbyIndicator(renderer, true);
+      const Rect badge = GUI.drawSamStandbyIndicator(renderer, true);
       renderer.copyBwToGrayscale16(badge.x, badge.y, badge.width, badge.height, 0);
     }
 #endif
@@ -794,8 +794,8 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap, const bool pre
       SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::INVERTED_BLACK_AND_WHITE) {
     renderer.invertScreen();
   }
-#ifdef RICKYOS_PRODUCT
-  if (!preserveBackground && marksPowerOff()) GUI.drawRickyStandbyIndicator(renderer, true);
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (!preserveBackground && marksPowerOff()) GUI.drawSamStandbyIndicator(renderer, true);
 #endif
 #ifdef SAMOS_PRODUCT
   // After any inversion, so the bars stay black on white and scannable. On
@@ -1019,11 +1019,11 @@ void SleepActivity::renderCoverSleepScreen() const {
 }
 
 void SleepActivity::renderLastScreenSleepScreen() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const auto previousOrientation = renderer.getOrientation();
   if (APP_STATE.lastSleepFromReader) ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
   // Standby keeps the page with its own "Standby" label; once off, the page says so.
-  GUI.drawRickyStandbyIndicator(renderer, true);
+  GUI.drawSamStandbyIndicator(renderer, true);
   renderer.setOrientation(previousOrientation);
 #else
   const auto pageHeight = renderer.getScreenHeight();

@@ -388,12 +388,12 @@ class BaseTheme {
   virtual void drawMainTabBar(const GfxRenderer& renderer, Rect rect, MainTab selected) const;
   virtual void drawMainTabStatusBar(const GfxRenderer& renderer, Rect rect) const;
   static void drawSplash(const GfxRenderer& renderer, const char* status, const char* version = nullptr);
-#ifdef RICKYOS_PRODUCT
-  static void drawRickyPowerScreen(const GfxRenderer& renderer, bool sleeping, bool transition,
+#ifdef SAMOS_LEGACY_PRODUCT
+  static void drawSamPowerScreen(const GfxRenderer& renderer, bool sleeping, bool transition,
                                    const char* version = nullptr, uint8_t reveal = 3);
   // A small framed label in the bottom-right corner over whatever the screen shows
   // ("Standby", or "Off" on the power-off screen); returns where it drew.
-  static Rect drawRickyStandbyIndicator(const GfxRenderer& renderer, bool poweredOff = false);
+  static Rect drawSamStandbyIndicator(const GfxRenderer& renderer, bool poweredOff = false);
 #endif
   // Also draws the wall clock opposite the battery when the user enabled
   // SETTINGS.clockShowInHeader and system time is valid. On touch boards a

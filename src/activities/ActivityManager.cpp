@@ -13,7 +13,7 @@
 
 #include "CrossPointSettings.h"
 #include "OpdsServerStore.h"
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 #include "apps/2048/Game2048Activity.h"
 #include "apps/avatar/UglyAvatarActivity.h"
 #include "apps/buddy/BuddyActivity.h"
@@ -27,7 +27,7 @@
 #endif
 #endif
 #include "apps/AppsMenuActivity.h"
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 #include "apps/airpage/AirPageActivity.h"
 #endif
 #ifdef SAMOS_PRODUCT
@@ -46,16 +46,16 @@
 #ifndef SAMOS_PRODUCT
 #include "apps/gomoku/GomokuMenuActivity.h"
 #endif
-#ifndef RICKYOS_PRODUCT
-// RickyOS replaces the stock reading-stats suite with one page; leaving these out
-// lets the linker drop about 50 KB of pages nothing on RickyOS can reach.
+#ifndef SAMOS_LEGACY_PRODUCT
+// SamOS replaces the stock reading-stats suite with one page; leaving these out
+// lets the linker drop about 50 KB of pages nothing on SamOS can reach.
 #include "apps/reading-stats/ReadingStatsActivity.h"
 #include "apps/reading-stats/ReadingStatsMenuActivity.h"
 #endif
 #include "apps/standby/StandbyActivity.h"
-#ifdef RICKYOS_PRODUCT
-#include "apps/reading-stats/RickyReadingStatsActivity.h"
-#include "apps/standby/RickyStandbySettingsActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "apps/reading-stats/SamReadingStatsActivity.h"
+#include "apps/standby/SamStandbySettingsActivity.h"
 #endif
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
@@ -63,8 +63,8 @@
 #include "components/HeaderBackTapTarget.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
-#ifdef RICKYOS_PRODUCT
-#include "home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "home/SamStorageActivity.h"
 #endif
 #include "home/HomeActivity.h"
 #include "home/InxRecentActivity.h"
@@ -121,7 +121,7 @@ void ActivityManager::renderTaskTrampoline(void* param) {
   self->renderTaskLoop();
 }
 
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
 namespace {
 // The UI draws in black and white so every touch gets the fast refresh (~230 ms), which
 // leaves curves and text edges stepped: a 300 ppi screen that looks like 200 ppi. Once
@@ -176,7 +176,7 @@ void ActivityManager::renderTaskLoop() {
         // Some renderers release the lock, so read activity-owned metadata
         // before calling them. Input during the render also cancels its idle pass.
         auto delayMs = currentActivity->idleRenderDelayMs();
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
         graySettlePending = delayMs == 0 && currentActivity->wantsGraySettle() && graySettleAllowed();
         if (graySettlePending) delayMs = kGraySettleDelayMs;
 #endif
@@ -186,7 +186,7 @@ void ActivityManager::renderTaskLoop() {
         idleDelayTicks = delayMs != 0 ? pdMS_TO_TICKS(delayMs) : portMAX_DELAY;
         waitTicks = idleDelayTicks;
       } else if (!idleRenderCancelled(idleGeneration)) {
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
         if (graySettlePending) {
           graySettlePending = false;
           settleToGray(std::move(lock), idleGeneration);
@@ -212,7 +212,7 @@ void ActivityManager::renderTaskLoop() {
   }
 }
 
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
 void ActivityManager::settleToGray(RenderLock&& lock, const uint32_t generation) {
   if (!renderer.beginGrayscale16()) return;
   const unsigned long started = millis();
@@ -241,7 +241,7 @@ void ActivityManager::settleToGray(RenderLock&& lock, const uint32_t generation)
 #endif
 
 void ActivityManager::loop() {
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO && !defined(SIMULATOR)
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO && !defined(SIMULATOR)
   {
     // Page turns and UI frames leave the panel rails up so the next frame starts at once;
     // held up while nothing is driven, they let charge build in the film until old pages
@@ -287,7 +287,7 @@ void ActivityManager::loop() {
       resetHomeStandbyInput();
       return;
     }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // Standby is the screen at rest: only the side key (or Back) leaves it. Edge swipes
     // must not pull the control center or Home over it.
     const bool atRest = standbyShowing();
@@ -305,8 +305,8 @@ void ActivityManager::loop() {
 
     // Touch users can also open the global control center from the status bar.
     bool statusBarTap = false;
-#ifdef RICKYOS_PRODUCT
-    const bool statusTapOpensPanel = SETTINGS.rickyGestureStatus != 0;  // Settings -> Gestures
+#ifdef SAMOS_LEGACY_PRODUCT
+    const bool statusTapOpensPanel = SETTINGS.samGestureStatus != 0;  // Settings -> Gestures
 #else
     constexpr bool statusTapOpensPanel = true;
 #endif
@@ -480,7 +480,7 @@ bool ActivityManager::handleHomeStandbyInput() {
 
   const bool pressed = mappedInput.wasPressed(MappedInputManager::Button::Back);
   const bool released = mappedInput.wasReleased(MappedInputManager::Button::Back);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Standby is never a touch gesture on Home: a rightward swipe from the left quarter
   // of the screen counts as Back, and turning the 最近翻过 page from its left book put
   // the device into Standby, whose brand screen reads as a reboot. Standby stays on
@@ -671,7 +671,7 @@ void ActivityManager::goToUsbDrive() {
 
 void ActivityManager::goToSettings() { replaceActivityWith<SettingsActivity>(); }
 
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 void ActivityManager::goToUglyAvatar() { replaceActivityWith<UglyAvatarActivity>(); }
 #endif
 
@@ -688,15 +688,15 @@ void ActivityManager::goToMainTab(const MainTab tab) {
       goToInxRecent();
       return;
     case MainTab::Library:
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       goToLibrary();
 #else
       goToFileBrowser();
 #endif
       return;
     case MainTab::StorageFiles:
-#ifdef RICKYOS_PRODUCT
-      replaceActivityWith<RickyStorageActivity>();
+#ifdef SAMOS_LEGACY_PRODUCT
+      replaceActivityWith<SamStorageActivity>();
 #endif
       return;
     case MainTab::Settings:
@@ -801,17 +801,17 @@ void ActivityManager::goToCrashReport() { replaceActivityWith<CrashActivity>(); 
 
 void ActivityManager::goToApps() { replaceActivityWith<AppsMenuActivity>(); }
 
-#ifdef RICKYOS_PRODUCT
-void ActivityManager::goToReadingStatsMenu() { goToRickyReadingStats(); }
+#ifdef SAMOS_LEGACY_PRODUCT
+void ActivityManager::goToReadingStatsMenu() { goToSamReadingStats(); }
 #else
 void ActivityManager::goToReadingStatsMenu() { replaceActivityWith<ReadingStatsMenuActivity>(); }
 #endif
-#ifdef RICKYOS_PRODUCT
-void ActivityManager::goToRickyReadingStats() { replaceActivityWith<RickyReadingStatsActivity>(); }
+#ifdef SAMOS_LEGACY_PRODUCT
+void ActivityManager::goToSamReadingStats() { replaceActivityWith<SamReadingStatsActivity>(); }
 #endif
 
-#ifdef RICKYOS_PRODUCT
-void ActivityManager::goToReadingStats() { goToRickyReadingStats(); }
+#ifdef SAMOS_LEGACY_PRODUCT
+void ActivityManager::goToReadingStats() { goToSamReadingStats(); }
 #else
 void ActivityManager::goToReadingStats() { replaceActivityWith<ReadingStatsActivity>(true); }
 #endif
@@ -820,7 +820,7 @@ void ActivityManager::goToReadingStats() { replaceActivityWith<ReadingStatsActiv
 void ActivityManager::goToGomoku() { replaceActivityWith<GomokuMenuActivity>(); }
 #endif
 
-#if !defined(RICKYOS_PRODUCT) || defined(SAMOS_PRODUCT)
+#if !defined(SAMOS_LEGACY_PRODUCT) || defined(SAMOS_PRODUCT)
 void ActivityManager::goToSudoku() { replaceActivityWith<SudokuMenuActivity>(); }
 #endif
 
@@ -841,7 +841,7 @@ void ActivityManager::pushMusicFile(std::string path) {
 void ActivityManager::goToRecorder(bool autoRecord) { replaceActivityWith<RecorderActivity>(autoRecord); }
 #endif
 
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 
 void ActivityManager::goToSokoban() { replaceActivityWith<SokobanGameActivity>(); }
 
@@ -862,7 +862,7 @@ void ActivityManager::goToChineseChess() { replaceActivityWith<ChineseChessMenuA
 
 void ActivityManager::goToCalculator() { replaceActivityWith<CalculatorActivity>(); }
 
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 void ActivityManager::goToAirPage() { replaceActivityWith<AirPageActivity>(); }
 #endif
 
@@ -872,7 +872,7 @@ bool ActivityManager::atRestShowing() const {
   return currentActivity && (currentActivity->name == "Standby" || currentActivity->name == "Sleep");
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 bool ActivityManager::standbyShowing() const { return currentActivity && currentActivity->name == "Standby"; }
 
 void ActivityManager::openStandby() {
@@ -932,8 +932,8 @@ void ActivityManager::closeStandby(const bool wakeToHome) {
   }
 }
 #endif
-#ifdef RICKYOS_PRODUCT
-void ActivityManager::goToStandbySettings() { replaceActivityWith<RickyStandbySettingsActivity>(); }
+#ifdef SAMOS_LEGACY_PRODUCT
+void ActivityManager::goToStandbySettings() { replaceActivityWith<SamStandbySettingsActivity>(); }
 #endif
 
 #if defined(ENABLE_CHINESE_VERSION) && !defined(SAMOS_PRODUCT)

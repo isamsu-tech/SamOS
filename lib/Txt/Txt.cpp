@@ -277,7 +277,7 @@ bool Txt::readContent(uint8_t* buffer, size_t offset, size_t length) const {
 }
 
 bool Txt::openChapterIndex(HalFile& file, txt_encoding::Encoding& encoding, uint32_t& count) const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool markdown = FsHelpers::hasMarkdownExtension(filepath);
 #else
   constexpr bool markdown = false;
@@ -360,7 +360,7 @@ bool Txt::buildChapterIndex(txt_encoding::Encoding& encoding, uint8_t* scratch, 
   // Everything else in the scratch is read chunk -- with the caller's
   // 16 KiB workspace that is a ~15 KiB (TXT) / ~12 KiB (MD) SD read
   // instead of the old fixed 4 KiB.
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool markdownFile = FsHelpers::hasMarkdownExtension(filepath);
 #else
   constexpr bool markdownFile = false;
@@ -375,7 +375,7 @@ bool Txt::buildChapterIndex(txt_encoding::Encoding& encoding, uint8_t* scratch, 
   if (!txt_encoding::isSupported(encoding)) return false;
 
   ChapterIndexHeader header;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool markdown = FsHelpers::hasMarkdownExtension(filepath);
 #else
   constexpr bool markdown = false;

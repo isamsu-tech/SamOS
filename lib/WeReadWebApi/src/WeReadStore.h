@@ -11,8 +11,8 @@ namespace WeReadStore {
 using WorkCallback = void (*)(void*);
 
 constexpr const char* kRoot = "/.crosspoint/weread";
-// Folder that exported EPUBs land in (finalBookPath); RickyOS uses its /books.
-#ifdef RICKYOS_PRODUCT
+// Folder that exported EPUBs land in (finalBookPath); SamOS uses its /books.
+#ifdef SAMOS_LEGACY_PRODUCT
 constexpr const char* kExportDir = "/books";
 #else
 constexpr const char* kExportDir = "/WeRead";

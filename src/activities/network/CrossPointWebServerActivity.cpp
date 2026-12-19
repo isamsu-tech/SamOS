@@ -26,8 +26,8 @@
 #include "util/PluginEvents.h"
 #include "util/QrUtils.h"
 #include "util/TaskWatchdog.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/home/SamStorageActivity.h"
 #endif
 
 namespace {
@@ -119,8 +119,8 @@ void CrossPointWebServerActivity::onEnter() {
 
 void CrossPointWebServerActivity::onExit() {
   Activity::onExit();
-#ifdef RICKYOS_PRODUCT
-  RickyStorageActivity::invalidateScan();  // files may have arrived or left
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamStorageActivity::invalidateScan();  // files may have arrived or left
 #endif
   library::markLibraryIndexDirty();  // deferred verify picks up arrivals/departures
   NetworkStartup::logMemory("CrossPointWebServerActivity exit begin");
