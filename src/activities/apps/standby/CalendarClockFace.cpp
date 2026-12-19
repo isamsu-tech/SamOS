@@ -1,4 +1,4 @@
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "CalendarClockFace.h"
 
 #include <GfxRenderer.h>
@@ -11,7 +11,7 @@
 #include <cstring>
 
 #include "CrossPointSettings.h"
-#include "components/RickyClockDigits.h"
+#include "components/SamClockDigits.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 
@@ -42,7 +42,7 @@ int weekday(int year, const int month, const int day) {
 
 // "周日,周一,..." split on commas into the seven column headings.
 void weekHeading(const int column, char* out, const size_t size) {
-  const char* text = tr(STR_RICKY_CAL_WEEK_HEADER);
+  const char* text = tr(STR_SAM_CAL_WEEK_HEADER);
   for (int i = 0; i < column && text; ++i) {
     text = strchr(text, ',');
     if (text) ++text;
@@ -102,15 +102,15 @@ void CalendarClockFace::drawClock(GfxRenderer& renderer, const Rect& area) const
   }
 
   // As large as the half allows: "00:00" sets the scale so the digits never jump.
-  const int scale = std::min(kMaxDigitScale, area.width * 100 / std::max(1, RickyClockDigits::width("00:00")));
-  const int clockWidth = RickyClockDigits::widthBw(clock, scale);
-  const int clockHeight = RickyClockDigits::capHeightBw(scale);
+  const int scale = std::min(kMaxDigitScale, area.width * 100 / std::max(1, SamClockDigits::width("00:00")));
+  const int clockWidth = SamClockDigits::widthBw(clock, scale);
+  const int clockHeight = SamClockDigits::capHeightBw(scale);
   const int clockX = area.x + (area.width - clockWidth) / 2;
   const int clockY = area.y + area.height * 2 / 9;
-  RickyClockDigits::drawBw(renderer, clockX, clockY, clock, scale);
+  SamClockDigits::drawBw(renderer, clockX, clockY, clock, scale);
   const int dayHeight = renderer.getLineHeight(kDayFont);
   if (known && twelveHour) {
-    const char* half = local.tm_hour < 12 ? tr(STR_RICKY_AM) : tr(STR_RICKY_PM);
+    const char* half = local.tm_hour < 12 ? tr(STR_SAM_AM) : tr(STR_SAM_PM);
     renderer.drawText(kDayFont, clockX + clockWidth - renderer.getTextWidth(kDayFont, half),
                       clockY + clockHeight + dayHeight / 2, half, true);
   }
@@ -129,7 +129,7 @@ void CalendarClockFace::drawClock(GfxRenderer& renderer, const Rect& area) const
                       SMALL_FONT_ID);
   if (known) {
     char date[64];
-    snprintf(date, sizeof(date), tr(STR_RICKY_CAL_FULL_DATE), static_cast<unsigned>(local.tm_year + 1900),
+    snprintf(date, sizeof(date), tr(STR_SAM_CAL_FULL_DATE), static_cast<unsigned>(local.tm_year + 1900),
              static_cast<unsigned>(local.tm_mon + 1), static_cast<unsigned>(local.tm_mday),
              I18N.get(kWeekdays[std::clamp(local.tm_wday, 0, 6)]));
     renderer.drawText(kSmallFont, area.x, dateY, date, true);

@@ -1,6 +1,6 @@
 # SD-Card Font Cache
 
-## RickyOS 0.5 product exception
+## SamOS 0.5 product exception
 
 Font management opens the local SD library without Wi-Fi or TLS. Online catalog
 downloads are a separate explicit entry. Selecting a changed, cacheable bitmap
@@ -169,7 +169,7 @@ after the new firmware is confirmed.
 
 ## Rebuild triggers and progress
 
-RickyOS product builds check the final source's length against the existing
+SamOS product builds check the final source's length against the existing
 `capacity()` before the standalone Text Settings exit preload. An oversized
 source is a valid SD font: save acceleration off and exit without attempting
 preprocessing or showing an installation-failure popup. The check opens the

@@ -151,7 +151,7 @@ TXT and Markdown now use the EPUB reader and section format. Conversion is
 streaming: two checked 8KiB buffers, plus one disk-backed chapter record; the
 8KiB chapter-index workspace is released before conversion. The HTML and metadata
 conversion markers are version 2 for TXT/upstream Markdown and version 5 for
-RickyOS 1.1.5 Markdown (3: initial candidate; 4: tables; 5: ATX TOC). Markdown
+SamOS 1.1.5 Markdown (3: initial candidate; 4: tables; 5: ATX TOC). Markdown
 borrows the input buffer as 1KiB input, 4KiB UTF-8 line and 3KiB pending header;
 the output stays 8KiB. No table-sized conversion allocation. Before rebuilding
 version 2, 3 or 4 Markdown conversion, preserve its
@@ -167,7 +167,7 @@ the existing disk chapter index for menu/status/statistics titles. Chapter stepp
 and scrubbing use the same pending-anchor path as the Contents panel; the one-spine
 conversion never turns chapter navigation into a no-op.
 
-RickyOS Markdown uses chapter index semantic version 2 (same 196-byte record),
+SamOS Markdown uses chapter index semantic version 2 (same 196-byte record),
 retaining the ATX prefix in its raw UTF-8 title. Metadata strips inline markup
 and stores levels 1–6. Matching fenced code excludes fake headings; empty,
 indented and oversized headings are not indexed. Only that book's old MD index

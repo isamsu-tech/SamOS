@@ -23,7 +23,7 @@
 #include "components/SelectionCursorPolicy.h"
 #include "components/themes/BaseTheme.h"
 #include "components/themes/inx/InxTheme.h"
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 #include "components/CoverGridHomeUi.h"
 #include "components/themes/lyra/Lyra3CoversTheme.h"
 #include "components/themes/lyra/LyraCarouselTheme.h"
@@ -74,7 +74,7 @@ UITheme::UITheme() {
 }
 
 void UITheme::reload() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   SETTINGS.enforceProductLayout();
 #endif
   const bool inx = SETTINGS.uiTheme == CrossPointSettings::INX;
@@ -91,7 +91,7 @@ void UITheme::reload() {
 }
 
 bool UITheme::supportsCoverGrid() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return false;
 #else
   return HalMemory::getPsramHeap().totalBytes > 0;
@@ -99,7 +99,7 @@ bool UITheme::supportsCoverGrid() {
 }
 
 bool UITheme::hasCoverGridHome() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return false;
 #else
   return SETTINGS.uiTheme == CrossPointSettings::COVER_GRID && supportsCoverGrid();
@@ -107,7 +107,7 @@ bool UITheme::hasCoverGridHome() {
 }
 
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   (void)home;
 #else
   home.renderUi();
@@ -115,7 +115,7 @@ void UITheme::drawCoverGridHome(CoverGridHomeUi& home) {
 }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   (void)type;
   SETTINGS.enforceProductLayout();
   currentTheme = &fixedTheme;

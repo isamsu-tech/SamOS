@@ -9,12 +9,12 @@
 #include <cstring>
 #include <limits>
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "MarkdownFormatter.h"
 #endif
 
 const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (FsHelpers::hasMarkdownExtension(filename))
 #ifdef SAMOS_PRODUCT
     return "<!-- MD_CACHE_VERSION: 6 -->";
@@ -43,7 +43,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
     LOG_ERR("TXT", "OOM: TXT/MD HTML streaming buffers (%zu bytes)", BUFFER_SIZE * 2);
     return false;
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool markdown = FsHelpers::hasMarkdownExtension(filename);
   // MD splits the existing 8 KiB input allocation: 1 KiB read, 4 KiB line,
   // 3 KiB lookahead header. No new heap; overlong lines remain literal.
@@ -126,7 +126,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   const auto map = [&](const uint32_t pos, const uint8_t width, const uint8_t step) {
     if (options.map && !options.map(options.context, pos, visible, width, step)) outputOk = false;
   };
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   struct MarkdownContext {
     const Options& options;
     uint32_t& visible;
@@ -229,7 +229,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
     }
 
     if (options.chapterOffset && options.chapterOffset(options.context) == begin) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       if (markdown) formatter.beforeChapterAnchor();
 #endif
       finishSpaces(true);
@@ -246,7 +246,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
       map(begin, width, 0);
       continue;
     }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     if (markdown) {
       formatter.add(begin, character, width, static_cast<uint8_t>(utf8Length));
       continue;
@@ -280,7 +280,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
       for (size_t i = 0; i < utf8Length; ++i) escaped(character[i]);
     if (codepoint != ' ') atLineStart = false;
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (markdown && !readError && outputOk) formatter.finish();
 #endif
   finishSpaces(false);

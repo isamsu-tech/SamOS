@@ -1,4 +1,4 @@
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "WallpaperFace.h"
 
 #include <Bitmap.h>
@@ -20,9 +20,9 @@
 
 #include "CrossPointSettings.h"
 #include "CrossPointState.h"
-#include "components/RickyBrandMark.h"
-#include "components/RickyClockDigits.h"
-#include "components/RickyPowerLayout.h"
+#include "components/SamBrandMark.h"
+#include "components/SamClockDigits.h"
+#include "components/SamPowerLayout.h"
 #ifdef SAMOS_PRODUCT
 #include "components/SamDefaultImage.h"
 #include "sam/SamBarcode.h"
@@ -107,7 +107,7 @@ std::string currentCoverBmp() {
 
 void WallpaperFace::onEnter() {
   path_.clear();
-  if (SETTINGS.rickyStandbyFace == CrossPointSettings::RICKY_STANDBY_COVER) path_ = currentCoverBmp();
+  if (SETTINGS.samStandbyFace == CrossPointSettings::SAM_STANDBY_COVER) path_ = currentCoverBmp();
   // No book (or no cover): the picture, as the power-off cover falls back to it.
   if (path_.empty() || !Storage.exists(path_.c_str())) path_ = kPicture;
   hasPicture_ = Storage.exists(path_.c_str());
@@ -152,7 +152,7 @@ void WallpaperFace::drawCorner(GfxRenderer& renderer, const Rect& viewport, cons
       StrId::STR_CAL_WEEKDAY_SUN, StrId::STR_CAL_WEEKDAY_MON, StrId::STR_CAL_WEEKDAY_TUE, StrId::STR_CAL_WEEKDAY_WED,
       StrId::STR_CAL_WEEKDAY_THU, StrId::STR_CAL_WEEKDAY_FRI, StrId::STR_CAL_WEEKDAY_SAT};
   char date[48];
-  snprintf(date, sizeof(date), tr(STR_RICKY_HOME_DATE), static_cast<unsigned>(local.tm_mon + 1),
+  snprintf(date, sizeof(date), tr(STR_SAM_LEGACY_HOME_DATE), static_cast<unsigned>(local.tm_mon + 1),
            static_cast<unsigned>(local.tm_mday), I18N.get(weekdays[std::clamp(local.tm_wday, 0, 6)]));
   char clock[8];
   snprintf(clock, sizeof(clock), "%02d:%02d", local.tm_hour, local.tm_min);
@@ -164,11 +164,11 @@ void WallpaperFace::drawCorner(GfxRenderer& renderer, const Rect& viewport, cons
     const int bottom = viewport.y + viewport.height;
     const int dateHeight = renderer.getLineHeight(kDateFont);
     const int digitsTop = bottom - 300;
-    const int dateTop = time ? digitsTop + RickyClockDigits::capHeight() + 30 : bottom - 150;
+    const int dateTop = time ? digitsTop + SamClockDigits::capHeight() + 30 : bottom - 150;
     const int fadeTop = (time ? digitsTop : dateTop) - 220;
-    RickyClockDigits::fadeToPaper(renderer, viewport.x, fadeTop, viewport.width, fadeTop + 200, bottom, 15);
+    SamClockDigits::fadeToPaper(renderer, viewport.x, fadeTop, viewport.width, fadeTop + 200, bottom, 15);
     if (time) {
-      RickyClockDigits::draw(renderer, viewport.x + (viewport.width - RickyClockDigits::width(clock)) / 2, digitsTop,
+      SamClockDigits::draw(renderer, viewport.x + (viewport.width - SamClockDigits::width(clock)) / 2, digitsTop,
                              clock);
     }
     const int dateWidth = renderer.getTextWidth(kDateFont, date);
@@ -261,19 +261,19 @@ void WallpaperFace::render(GfxRenderer& renderer, const Rect& viewport) {
     }
     return;
 #endif
-    // No picture chosen yet: the RickyOS rest screen (the same one the sleep screen
+    // No picture chosen yet: the SamOS rest screen (the same one the sleep screen
     // shows by default), so Standby starts out branded instead of empty.
     const int textHeight = renderer.getLineHeight(UI_10_FONT_ID);
-    const auto layout = RickyPowerLayout::fit(viewport, textHeight, UiHighDpiProfile::controlGap);
-    RickyBrandMark::draw(renderer, layout.mark, 3);
+    const auto layout = SamPowerLayout::fit(viewport, textHeight, UiHighDpiProfile::controlGap);
+    SamBrandMark::draw(renderer, layout.mark, 3);
     if (layout.mark.y - viewport.y > textHeight * 3) {
       const Rect eyebrow{viewport.x, viewport.y + (layout.mark.y - viewport.y) / 3, viewport.width, textHeight};
-      UITheme::drawCenteredWrappedText(renderer, eyebrow, UI_10_FONT_ID, tr(STR_RICKY_REST), 1);
+      UITheme::drawCenteredWrappedText(renderer, eyebrow, UI_10_FONT_ID, tr(STR_SAM_REST), 1);
       const int inset = std::max(12, viewport.width / 12);
       const int lineY = eyebrow.y + eyebrow.height + UiHighDpiProfile::controlGap;
       renderer.drawLine(viewport.x + inset, lineY, viewport.x + viewport.width - inset - 1, lineY, 1, true);
     }
-    UITheme::drawCenteredWrappedText(renderer, layout.message, UI_10_FONT_ID, tr(STR_RICKY_BRAND_TAGLINE), 2);
+    UITheme::drawCenteredWrappedText(renderer, layout.message, UI_10_FONT_ID, tr(STR_SAM_BRAND_TAGLINE), 2);
     drawCorner(renderer, viewport, false);
     std::tm local{};
     if (halClock.localTime(local)) {

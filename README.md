@@ -1,11 +1,11 @@
-# RickyOS
+# SamOS
 
-由 **Ricky AI Studio** 为 MindReset Read Pico（小纸 Pico）打造的阅读与生活工具固件。
+由 **Sam AI Studio** 为 MindReset Read Pico（小纸 Pico）打造的阅读与生活工具固件。
 基于 [CrossMux](https://github.com/0x1abin/crossmux) 二次开发，保留上游历史、MIT
 许可证和各第三方组件的许可。本仓库是未公开发布的协作开发仓库，不是上游官方固件。
 
-当前正式版本：RickyOS `1.1.2`；开发版本：`1.1.3-dev`；设备：ESP32-S3 / 16 MB Flash，
-684 × 1216 竖屏。RickyOS 品牌界面仅由产品环境启用；其他上游环境仍保留。
+当前正式版本：SamOS `1.1.2`；开发版本：`1.1.3-dev`；设备：ESP32-S3 / 16 MB Flash，
+684 × 1216 竖屏。SamOS 品牌界面仅由产品环境启用；其他上游环境仍保留。
 
 - 首页：昵称问候、继续阅读、最近书籍封面、阅读统计、自定义短句和头像（点头像进入阅读统计）。
 - 个人资料：昵称、首页短句、头像；内置 8 个与 logo 同风格的线描头像（不同年龄与性别），也可从 SD 卡导入。
@@ -13,13 +13,13 @@
 - 存储：书籍、字体、图片、下载四个固定文件夹（/books、/fonts、/images、/downloads），
   首次开机把 /book、/Pushed Books 里的书连同阅读进度一次性移入 /books。
 - 内置中文字体覆盖常用简体字、GB2312 一级字和常用繁体字（Big5 一级）。
-- 在线下载字体：思源黑体、思源宋体、霞鹜文楷、得意黑（RickySans / RickySerif / LXGWWenKai / RickyGrin），
-  常规体常用字子集，每个文件都能放进 Flash 加速缓存；来自 [RickyOS-fonts](https://github.com/chinoryunqin/RickyOS-fonts)。
+- 在线下载字体：思源黑体、思源宋体、霞鹜文楷、得意黑（SamSans / SamSerif / LXGWWenKai / SamGrin），
+  常规体常用字子集，每个文件都能放进 Flash 加速缓存；来自 [SamOS-fonts](https://github.com/chinoryunqin/RickyOS-fonts)。
 - 固定主题与主页面布局，40 px 线条导航图标、选中项黑色胶囊反白，统一点入/返回的设置交互。
 - 专属人物与狗狗 logo、静态开机标识和待机品牌画面。
 - 待机画面在「应用 → 待机显示」中统一设定；可选择用户图片（BMP/PNG/JPG）、下载默认壁纸、
   设置待机信息或保留阅读页。「设置 → 电源与待机」也可进入同一页面。
-- 设置中的「RickyOS 更新」仅检查本品牌正式固件，与官网共用发行目录；没有 Nightly 或 CrossMux 回退。
+- 设置中的「SamOS 更新」仅检查本品牌正式固件，与官网共用发行目录；没有 Nightly 或 CrossMux 回退。
 - 保留五子棋及阅读/生活工具；移除九款已确认不要的小游戏和趣味应用，以及 AirPage。
 - macOS 浏览器预览直接显示原生模拟器帧缓冲，不另造一套网页 UI。
 - 界面语言为简体中文和英文；断字词典仅英语，以腾出应用分区空间。
@@ -31,13 +31,13 @@
 ## 协作快速开始
 
 ```sh
-git clone --recurse-submodules https://github.com/chinoryunqin/RickyOS.git
-cd RickyOS
+git clone --recurse-submodules https://github.com/isamsu-tech/SamOS.git
+cd SamOS
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install pioarduino==6.2.0
 python scripts/patch_pioarduino_cache.py --prepare-platform
-pio run -e rickyos_readpico
+pio run -e samos_readpico
 ```
 
 `--prepare-platform` 在新的 PlatformIO 工具目录首次构建前运行一次（删除或升级
@@ -52,29 +52,29 @@ macOS 原生预览需要 Xcode Command Line Tools、SDL2、curl/pkg-config 开�
 （可通过 `brew install sdl2 curl pkg-config` 安装）：
 
 ```sh
-pio run -e simulator_rickyos
-python tools/rickyos-browser/server.py --open
+pio run -e simulator_samos
+python tools/samos-browser/server.py --open
 ```
 
-打开 http://127.0.0.1:8765/。详见 [浏览器预览说明](tools/rickyos-browser/README.md)。
+打开 http://127.0.0.1:8765/。详见 [浏览器预览说明](tools/samos-browser/README.md)。
 测试：`python -m unittest discover -s scripts/tests -v`。
 字体和品牌资源生成另需开发依赖；普通构建使用已提交资源，不必重新生成。
 
 提交请使用功能分支并通过 Pull Request 合入 `main`。先阅读 [AGENTS.md](AGENTS.md)，
-再看 [RickyOS 协作与验证](docs/rickyos-collaboration.md)。不要上传设备备份、账号资料、
+再看 [SamOS 协作与验证](docs/samos-collaboration.md)。不要上传设备备份、账号资料、
 私人书籍、`.env`、本机日志或编译产物。实机刷写必须按设备身份、完整备份、分区与
 镜像检查流程单独授权；本仓库没有包含绑定原作者设备的私有安装脚本。
 
 ## 在线刷机网站
 
-公开预览：<https://chinoryunqin.github.io/RickyOS-site/>。
+公开预览：<https://chinoryunqin.github.io/SamOS-site/>。
 正式固件待发布，当前仅开放系统展示和流程演示，不连接、备份或刷写真实设备。
 公开站点仓库只保存网站成品，本固件源码仓库继续保持私有。
 
-独立静态站位于 `tools/rickyos-flasher`，需要 Node.js 22.12+（或 Vite 支持的新版 Node）。
+独立静态站位于 `tools/samos-flasher`，需要 Node.js 22.12+（或 Vite 支持的新版 Node）。
 
 ```sh
-cd tools/rickyos-flasher
+cd tools/samos-flasher
 npm ci
 npm test
 npm run build
@@ -86,13 +86,13 @@ npm run preview
 或原厂首次安装。首次安装须匹配经过验收的原厂版本指纹及完整安装包，不能只凭
 芯片型号写入；会替换启动组件、调整分区并清理原厂内部文件，不操作 SD 卡。
 备份保存在用户电脑，不上传服务器。两种路径都仍需真实 USB 验收。
-GitHub Pages 部署与硬件验收要求见 [刷机站说明](tools/rickyos-flasher/README.md)。
-设备更新规则见 [RickyOS 在线更新](docs/engineering/rickyos-firmware-update.md)；
+GitHub Pages 部署与硬件验收要求见 [刷机站说明](tools/samos-flasher/README.md)。
+设备更新规则见 [SamOS 在线更新](docs/engineering/samos-firmware-update.md)；
 `ota.json` 由同一网站目录生成，当前明确返回无更新。
 
 ## 上游 CrossMux 说明
 
-下面保留上游参考内容；其发布链接、设备范围和应用列表并不等于 RickyOS 发行范围。
+下面保留上游参考内容；其发布链接、设备范围和应用列表并不等于 SamOS 发行范围。
 
 ### CrossMux
 

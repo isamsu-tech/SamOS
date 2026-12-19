@@ -121,8 +121,8 @@ constexpr TimezoneInfo TABLE[] = {
 };
 constexpr size_t TABLE_COUNT = sizeof(TABLE) / sizeof(TABLE[0]);
 constexpr uint8_t UTC_INDEX = 17;
-#ifdef RICKYOS_PRODUCT
-// RickyOS ships for mainland China: an unset zone means China Standard Time (UTC+8).
+#ifdef SAMOS_LEGACY_PRODUCT
+// SamOS ships for mainland China: an unset zone means China Standard Time (UTC+8).
 constexpr uint8_t DEFAULT_INDEX = 36;
 static_assert(TABLE[DEFAULT_INDEX].stdOffsetQ == 32, "default zone must be UTC+8");
 #else

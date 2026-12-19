@@ -16,8 +16,8 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "util/TaskWatchdog.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/home/SamStorageActivity.h"
 #endif
 
 namespace {
@@ -59,8 +59,8 @@ void CalibreConnectActivity::onEnter() {
 
 void CalibreConnectActivity::onExit() {
   Activity::onExit();
-#ifdef RICKYOS_PRODUCT
-  RickyStorageActivity::invalidateScan();  // files may have arrived or left
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamStorageActivity::invalidateScan();  // files may have arrived or left
 #endif
   library::markLibraryIndexDirty();  // deferred verify picks up arrivals/departures
 

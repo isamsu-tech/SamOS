@@ -10,7 +10,7 @@
 #include "RecentBooksStore.h"
 #include "activities/UiTabListActivity.h"
 #include "components/OptionPopup.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <array>
 
 #include "components/media/cover-grid.h"
@@ -42,7 +42,7 @@ class LibraryListActivity final : public UiTabListActivity {
   void onExit() override;
   void loop() override;
   bool preventAutoSleep() override { return deleteActive; }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   MainTab mainTab() const override { return MainTab::Library; }
   void selectMainTabContentEdge(MainTabContentEdge edge) override {
     activeNav().requestSelection(MainTabs::contentEdgeIndex(edge, listCount()) + 1);
@@ -63,7 +63,7 @@ class LibraryListActivity final : public UiTabListActivity {
   void onTabAction(int index) override;
   void stepTab(int direction) override;
   bool handleCustomInput() override;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   int swipeScrollRows() override;
 #endif
   bool handleButtons() override;
@@ -248,7 +248,7 @@ class LibraryListActivity final : public UiTabListActivity {
   // Row options modal (Recent long-press menu); owned here so it outlives the
   // touch event that opened it.
   OptionPopup optionPopup;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   static constexpr int SHELF_CAPACITY = 4;
   static constexpr freeink::ui::ActionId ACTION_READING_FILTER = ACTION_BACK + 1;
   static constexpr freeink::ui::ActionId ACTION_SHELF_OPTIONS = ACTION_READING_FILTER + 1;
@@ -260,7 +260,7 @@ class LibraryListActivity final : public UiTabListActivity {
   std::array<std::array<char, 56>, SHELF_CAPACITY> shelfDetails{};
   std::array<freeink::ui::CoverGridItem, SHELF_CAPACITY> shelfItems{};
   freeink::ui::CoverGridProps shelfGrid{};
-  void buildRickyShelf(UiScreen& screen);
+  void buildSamShelf(UiScreen& screen);
 #endif
   bool entryPath(int entry, std::string& path);
 };

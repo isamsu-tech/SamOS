@@ -19,12 +19,12 @@
 #include <string>
 #include <string_view>
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <mbedtls/sha256.h>
 
-#include "RickyOtaManifest.h"
-#include "RickyOtaNotes.h"
-#include "RickyOtaTrust.h"
+#include "SamOtaManifest.h"
+#include "SamOtaNotes.h"
+#include "SamOtaTrust.h"
 #else
 #include "CrossMuxEndpoints.h"
 #endif
@@ -32,7 +32,7 @@
 #include "FirmwareFlasher.h"
 
 namespace {
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
 constexpr std::string_view nightlyTagPrefix = "nightly-";
 constexpr size_t nightlyShaLength = 7;
 
@@ -82,35 +82,35 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const Channel requestedCh
   latestVersion.clear();
   otaUrl.clear();
   otaSize = totalSize = processedSize = releaseNoteCount = 0;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   (void)requestedChannel;
   channel = Channel::Stable;
   expectedSha.fill(0);
   if (std::string_view(board_tag::boardName(), board_tag::boardNameLen()) != "readpico") return WRONG_DEVICE_ERROR;
   // Fixed, bounded stack state instead of the shared 2 KiB SAX token or a full
   // JSON body allocation. It is released when this one network request ends.
-  static_assert(sizeof(RickyOtaManifest) <= 512);
-  RickyOtaManifest manifest;
+  static_assert(sizeof(SamOtaManifest) <= 512);
+  SamOtaManifest manifest;
   const bool ok = HttpDownloader::fetchVerifiedUrl(
-      ricky_ota::MANIFEST_URL, [&manifest](const uint8_t* data, size_t len) { return manifest.feed(data, len); },
-      ricky_ota::ROOT_CA);
+      sam_ota::MANIFEST_URL, [&manifest](const uint8_t* data, size_t len) { return manifest.feed(data, len); },
+      sam_ota::ROOT_CA);
   if (!ok) return HTTP_ERROR;
   if (!manifest.valid()) return JSON_PARSE_ERROR;
   if (!manifest.hasUpdate()) return NO_UPDATE;
   latestVersion = manifest.getVersion();
   // Only a validated relative filename on the owned HTTPS site, never a URL
   // supplied by an upstream release or a locale-selected CrossMux endpoint.
-  otaUrl = ricky_ota::SITE_BASE;
+  otaUrl = sam_ota::SITE_BASE;
   otaUrl += manifest.getFile();
   otaSize = totalSize = manifest.getBytes();
   expectedSha = manifest.getSha();
   updateAvailable = true;
-  LOG_INF("OTA", "RickyOS stable offer: %s (%zu bytes)", latestVersion.c_str(), otaSize);
+  LOG_INF("OTA", "SamOS stable offer: %s (%zu bytes)", latestVersion.c_str(), otaSize);
   // What's new: optional and separate, so the offer never waits on or fails for it.
-  RickyOtaNotes<ReleaseJsonParser::RELEASE_NOTE_SIZE> notes(releaseNotes, latestVersion);
+  SamOtaNotes<ReleaseJsonParser::RELEASE_NOTE_SIZE> notes(releaseNotes, latestVersion);
   if (HttpDownloader::fetchVerifiedUrl(
-          ricky_ota::NOTES_URL, [&notes](const uint8_t* data, size_t len) { return notes.feed(data, len); },
-          ricky_ota::ROOT_CA)) {
+          sam_ota::NOTES_URL, [&notes](const uint8_t* data, size_t len) { return notes.feed(data, len); },
+          sam_ota::ROOT_CA)) {
     releaseNoteCount = notes.count();
   }
   LOG_INF("OTA", "Release notes: %zu", releaseNoteCount);
@@ -181,8 +181,8 @@ OtaUpdater::OtaUpdaterError OtaUpdater::checkForUpdate(const Channel requestedCh
 }
 
 bool OtaUpdater::isUpdateNewer() const {
-#ifdef RICKYOS_PRODUCT
-  return updateAvailable && ricky_ota::newer(CROSSPOINT_VERSION, latestVersion);
+#ifdef SAMOS_LEGACY_PRODUCT
+  return updateAvailable && sam_ota::newer(CROSSPOINT_VERSION, latestVersion);
 #else
   if (!updateAvailable || latestVersion.empty()) {
     return false;
@@ -251,25 +251,25 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     LOG_ERR("OTA", "No OTA partition available");
     return INTERNAL_UPDATE_ERROR;
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const auto* runningPartition = esp_ota_get_running_partition();
   if (!runningPartition || updatePartition->address == runningPartition->address || otaSize < 24 ||
-      updatePartition->size < ricky_ota::RESERVE_BYTES ||
-      ((otaSize + 4095u) & ~4095u) > updatePartition->size - ricky_ota::RESERVE_BYTES) {
-    LOG_ERR("OTA", "RickyOS image does not fit a separate OTA slot with its reserve");
+      updatePartition->size < sam_ota::RESERVE_BYTES ||
+      ((otaSize + 4095u) & ~4095u) > updatePartition->size - sam_ota::RESERVE_BYTES) {
+    LOG_ERR("OTA", "SamOS image does not fit a separate OTA slot with its reserve");
     return INTERNAL_UPDATE_ERROR;
   }
   ScopedSha sha;
   if (mbedtls_sha256_starts(&sha.context, 0) != 0) return INTERNAL_UPDATE_ERROR;
-  ricky_ota::StringScanner brandScanner("RickyOS");
+  sam_ota::StringScanner brandScanner("SamOS");
   // Match the complete, NUL-terminated firmware version, not a prefix of a
   // different revision. Both scanners use only fixed stack state.
-  ricky_ota::StringScanner versionScanner(std::string_view(latestVersion.c_str(), latestVersion.size() + 1));
+  sam_ota::StringScanner versionScanner(std::string_view(latestVersion.c_str(), latestVersion.size() + 1));
 #endif
 
   esp_ota_handle_t otaHandle = 0;
   esp_err_t esp_err = esp_ota_begin(updatePartition,
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
                                     otaSize,
 #else
                                     OTA_SIZE_UNKNOWN,
@@ -292,7 +292,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
   board_tag::Scanner boardScanner;
   bool wrongBoard = false;
   const bool fetchOk = HttpDownloader::
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       fetchVerifiedUrl
 #else
       fetchUrl
@@ -300,7 +300,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
       (
           otaUrl,
           [&](const uint8_t* data, size_t len) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
             if (processedSize > totalSize || len > totalSize - processedSize) return false;
             if (mbedtls_sha256_update(&sha.context, data, len) != 0) {
               flashOk = false;
@@ -317,7 +317,7 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
                 uint16_t imageChip;
                 std::memcpy(&imageChip, hdr + 12, sizeof(imageChip));
                 const uint16_t deviceChip = firmware_flash::runningPartitionChipId();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
                 if (hdr[0] != 0xe9 || hdr[1] < 1 || hdr[1] > 16 || imageChip != 9 || deviceChip != 9) {
                   wrongChip = true;
                   return false;
@@ -354,9 +354,9 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
             }
             return true;
           }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
           ,
-          ricky_ota::ROOT_CA
+          sam_ota::ROOT_CA
 #endif
       );
 
@@ -374,11 +374,11 @@ OtaUpdater::OtaUpdaterError OtaUpdater::installUpdate(ProgressCallback onProgres
     esp_ota_abort(otaHandle);
     return flashOk ? HTTP_ERROR : INTERNAL_UPDATE_ERROR;
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   std::array<uint8_t, 32> actualSha{};
   if (processedSize != totalSize || mbedtls_sha256_finish(&sha.context, actualSha.data()) != 0 ||
       actualSha != expectedSha || !brandScanner.found() || !versionScanner.found() || !boardScanner.found()) {
-    LOG_ERR("OTA", "RickyOS firmware size, SHA-256, brand, version or required board tag mismatch");
+    LOG_ERR("OTA", "SamOS firmware size, SHA-256, brand, version or required board tag mismatch");
     esp_ota_abort(otaHandle);
     updateAvailable = false;
     return JSON_PARSE_ERROR;

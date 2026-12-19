@@ -8,7 +8,7 @@
 #include <I18n.h>
 #include <JpegToBmpConverter.h>
 #include <PngToBmpConverter.h>
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <JpegToBmpConverter.h>
 #endif
 
@@ -24,7 +24,7 @@ constexpr const char* TRANSPARENT_PREVIEW_PATH = "/.crosspoint/image_preview.tra
 constexpr const char* SLEEP_IMAGE_PATH = "/sleep.bmp";
 constexpr const char* SLEEP_IMAGE_PART_PATH = "/sleep.bmp.part";
 constexpr const char* SLEEP_IMAGE_BACKUP_PATH = "/sleep.bmp.bak";
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // Converted previews are kept: a PNG takes seconds to convert, and the same pictures
 // are opened again and again while choosing a wallpaper. Bounded by kPreviewCacheMax.
 constexpr const char* PREVIEW_CACHE_DIR = "/.crosspoint/previews";
@@ -66,8 +66,8 @@ void prunePreviewCache() {
 #endif
 
 constexpr StrId sleepCoverLabel() {
-#ifdef RICKYOS_PRODUCT
-  return StrId::STR_RICKY_SET_WALLPAPER;
+#ifdef SAMOS_LEGACY_PRODUCT
+  return StrId::STR_SAM_SET_WALLPAPER;
 #else
   return StrId::STR_SET_SLEEP_COVER;
 #endif
@@ -122,7 +122,7 @@ void ImageViewerActivity::loadSiblingImages() {
 bool ImageViewerActivity::isPng() const { return FsHelpers::hasPngExtension(filePath); }
 
 bool ImageViewerActivity::preparePreview() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   previewPath = previewCachePath(filePath);
   if (Storage.exists(previewPath.c_str())) return true;
   if (!Storage.ensureDirectoryExists(PREVIEW_CACHE_DIR)) return false;
@@ -140,7 +140,7 @@ bool ImageViewerActivity::preparePreview() {
   {
     GfxRenderer::FrameBufferLoan loan(renderer);
     if (isPng()) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // Read Pico's panel shows 16 grays; keep them all instead of dithering to four.
       prepared = PngToBmpConverter::pngFileToGray8BmpFile(filePath.c_str(), outPath.c_str(), true);
 #else
@@ -150,7 +150,7 @@ bool ImageViewerActivity::preparePreview() {
       HalFile input, output;
       if (Storage.openFileForRead("IMAGE", filePath.c_str(), input) &&
           Storage.openFileForWrite("IMAGE", outPath, output)) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
         // Read Pico's panel shows 16 grays; keep the photo's full gray range.
         prepared =
             JpegToBmpConverter::jpegFileToBmpStream(input, output, /*crop=*/false, JpegToBmpConverter::Output::Gray8);
@@ -162,7 +162,7 @@ bool ImageViewerActivity::preparePreview() {
       }
     }
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   prepared = prepared && Storage.rename(outPath.c_str(), previewPath.c_str());
 #endif
   if (!prepared) Storage.remove(outPath.c_str());
@@ -178,7 +178,7 @@ void ImageViewerActivity::onEnter() {
 
   const auto pageWidth = renderer.getScreenWidth();
   const auto pageHeight = renderer.getScreenHeight();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // No blank page first: the loading popup stays over the list until the picture lands
   // in one full refresh (a white screen for seconds read as a hang). The full GC16
   // commit below clears what was underneath.
@@ -236,7 +236,7 @@ void ImageViewerActivity::onEnter() {
 
       GUI.fillPopupProgress(renderer, popupRect, 50);
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // The 16-level pass below draws the picture itself; a B/W pass first only cost time.
       const bool native16 = bitmap.hasGreyscale() && renderer.getGrayscaleLevels() == 16;
 #else
@@ -255,7 +255,7 @@ void ImageViewerActivity::onEnter() {
       if (mappedInput.hasTouch()) {
         GUI.drawActionButton(renderer, sleepCoverActionRect(renderer), I18N.get(sleepCoverLabel()));
       }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // Native 16-gray, as Standby and the sleep screen draw it. The overlay-mask path
       // also painted the Set button into its gray planes, turning it into a dark bar
       // with no readable label. Here the button is drawn in B/W and copied in.
@@ -286,7 +286,7 @@ void ImageViewerActivity::onEnter() {
       }
 #endif
       if (bitmap.hasGreyscale()) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
         // Read Pico's bitmap renderer emits overlay masks, not UC8279 absolute planes.
         constexpr bool absolute = false;
 #else
@@ -358,12 +358,12 @@ void ImageViewerActivity::onEnter() {
 void ImageViewerActivity::onExit() {
   Activity::onExit();
   imageReady = false;
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   if (Storage.exists(IMAGE_PREVIEW_PATH)) Storage.remove(IMAGE_PREVIEW_PATH);
 #endif
   if (Storage.exists(TRANSPARENT_PREVIEW_PATH)) Storage.remove(TRANSPARENT_PREVIEW_PATH);
   renderer.clearScreen();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Leave no gray picture under the next page (see onEnter).
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);
 #else
@@ -423,15 +423,15 @@ bool ImageViewerActivity::doSetSleepCover(const char* sourcePath, const bool tra
     const uint8_t previousMode = SETTINGS.sleepScreen;
     SETTINGS.sleepScreen = transparent ? CrossPointSettings::SLEEP_SCREEN_MODE::TRANSPARENT
                                        : CrossPointSettings::SLEEP_SCREEN_MODE::CUSTOM;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // The picture just set is what Standby shows.
-    const uint8_t previousFace = SETTINGS.rickyStandbyFace;
-    if (!transparent) SETTINGS.rickyStandbyFace = CrossPointSettings::RICKY_STANDBY_PICTURE;
+    const uint8_t previousFace = SETTINGS.samStandbyFace;
+    if (!transparent) SETTINGS.samStandbyFace = CrossPointSettings::SAM_STANDBY_PICTURE;
 #endif
     if (!SETTINGS.saveToFile()) {
       SETTINGS.sleepScreen = previousMode;
-#ifdef RICKYOS_PRODUCT
-      SETTINGS.rickyStandbyFace = previousFace;
+#ifdef SAMOS_LEGACY_PRODUCT
+      SETTINGS.samStandbyFace = previousFace;
 #endif
       (void)SETTINGS.saveToFile();
       Storage.remove(SLEEP_IMAGE_PATH);

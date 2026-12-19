@@ -1,6 +1,6 @@
 #include "FontLibraryActivity.h"
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -51,19 +51,19 @@ void FontLibraryActivity::rebuildRows() {
   const auto& families = sdFontSystem.registry().getFamilies();
   if (familyIndex_ >= static_cast<int>(families.size())) familyIndex_ = -1;
   if (familyIndex_ < 0) {
-    rows_[0].label = tr(STR_RICKY_FONT_ONLINE);
-    rows_[1].label = tr(STR_RICKY_FONT_IMPORT);
-    rows_[1].subtitle = tr(STR_RICKY_FONT_IMPORT_TYPES);
+    rows_[0].label = tr(STR_SAM_FONT_ONLINE);
+    rows_[1].label = tr(STR_SAM_FONT_IMPORT);
+    rows_[1].subtitle = tr(STR_SAM_FONT_IMPORT_TYPES);
     rowCount_ = ROOT_ACTIONS + std::min<int>(families.size(), SdCardFontRegistry::MAX_SD_FAMILIES);
     for (int i = ROOT_ACTIONS; i < rowCount_; ++i) {
       const auto& family = families[i - ROOT_ACTIONS];
       rows_[i].label = family.name.c_str();
       rows_[i].value = family.name == SETTINGS.sdFontFamilyName ? tr(STR_SELECTED) : nullptr;
-      rows_[i].subtitle = family.vector ? tr(STR_RICKY_FONT_VECTOR) : tr(STR_RICKY_FONT_BITMAP);
+      rows_[i].subtitle = family.vector ? tr(STR_SAM_FONT_VECTOR) : tr(STR_SAM_FONT_BITMAP);
     }
   } else {
     rowCount_ = 2;
-    rows_[0].label = tr(STR_RICKY_FONT_USE);
+    rows_[0].label = tr(STR_SAM_FONT_USE);
     rows_[1].label = tr(STR_DELETE);
   }
   for (int i = 0; i < rowCount_; ++i) rows_[i].actionValue = static_cast<int16_t>(i);
@@ -106,7 +106,7 @@ void FontLibraryActivity::openTextSettings(const bool useSelectedFamily) {
   const auto& families = sdFontSystem.registry().getFamilies();
   if (useSelectedFamily && (familyIndex_ < 0 || familyIndex_ >= static_cast<int>(families.size()))) return;
   if (useSelectedFamily && families[familyIndex_].name.size() >= sizeof(SETTINGS.sdFontFamilyName)) {
-    showInfo(StrId::STR_RICKY_FONT_NAME_TOO_LONG);
+    showInfo(StrId::STR_SAM_FONT_NAME_TOO_LONG);
     return;
   }
   auto child = makeUniqueNoThrow<TextSettingsActivity>(
@@ -136,7 +136,7 @@ void FontLibraryActivity::confirmDelete() {
   if (!FontInstaller::isValidFamilyName(family.name.c_str()) ||
       !SdCardFontRegistry::findFamilyRoot(family.name.c_str())) {
     // Loose files / unsupported directory names are not safe deleteFamily targets.
-    showInfo(StrId::STR_RICKY_FONT_DELETE_ON_SD);
+    showInfo(StrId::STR_SAM_FONT_DELETE_ON_SD);
     return;
   }
   const std::string name = family.name;  // One bounded name, only for the confirmation lifetime.
@@ -177,7 +177,7 @@ void FontLibraryActivity::activateIndex(const int index) {
       showInfo(StrId::STR_MEMORY_ERROR);
     }
   } else if (index == 1) {
-    showInfo(StrId::STR_RICKY_FONT_IMPORT_GUIDE);
+    showInfo(StrId::STR_SAM_FONT_IMPORT_GUIDE);
   } else {
     RenderLock lock(*this);
     closeRouting();

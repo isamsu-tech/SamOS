@@ -68,7 +68,7 @@ class ActivityManager {
   TaskHandle_t renderTaskHandle = nullptr;
   static void renderTaskTrampoline(void* param);
   [[noreturn]] virtual void renderTaskLoop();
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   void settleToGray(RenderLock&& lock, uint32_t generation);
 #endif
 
@@ -135,12 +135,12 @@ class ActivityManager {
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
   void goToUsbDrive();
   void goToSettings();
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   void goToUglyAvatar();
 #endif
   void goToReadingStatsMenu();
-#ifdef RICKYOS_PRODUCT
-  void goToRickyReadingStats();
+#ifdef SAMOS_LEGACY_PRODUCT
+  void goToSamReadingStats();
 #endif
   void goToReadingStats();
   void goToInxRecent();
@@ -160,7 +160,7 @@ class ActivityManager {
 #ifndef SAMOS_PRODUCT
   void goToGomoku();
 #endif
-#if !defined(RICKYOS_PRODUCT) || defined(SAMOS_PRODUCT)
+#if !defined(SAMOS_LEGACY_PRODUCT) || defined(SAMOS_PRODUCT)
   void goToSudoku();
 #endif
 #ifdef SAMOS_PRODUCT
@@ -172,7 +172,7 @@ class ActivityManager {
   void pushMusicFile(std::string path);
   void goToRecorder(bool autoRecord = false);
 #endif
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   void goToSokoban();
   void goToMinesweeper();
   void goToGame2048();
@@ -184,14 +184,14 @@ class ActivityManager {
 #endif
 #endif
   void goToCalculator();
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   void goToAirPage();
 #endif
   void goToStandby();
   // Standby or the power-off Sleep screen is in front: the device is at
   // rest, so touch contact feedback and global touch-key actions stay off.
   bool atRestShowing() const;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Side key / inactivity: Standby over whatever is open. Closing it is a
   // wake: over the reader it pops back to the book exactly as left (the
   // reader object stayed on the stack under Standby, and its render redraws
@@ -210,7 +210,7 @@ class ActivityManager {
     return requested;
   }
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Apps → Standby: choose what the sleeping screen shows; full-screen Standby is a row there.
   void goToStandbySettings();
 #endif
@@ -249,7 +249,7 @@ class ActivityManager {
   // Trigger a render and block until it completes.
   // Must NOT be called from the render task or while holding a RenderLock.
   void requestUpdateAndWait();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   bool powerOffRequested = false;
 #endif
 };

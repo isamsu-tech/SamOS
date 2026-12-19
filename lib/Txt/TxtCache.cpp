@@ -13,7 +13,7 @@
 #include "Txt.h"
 #include "TxtProgress.h"
 #include "TxtToHtml.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "MarkdownFormatter.h"
 #endif
 
@@ -281,7 +281,7 @@ bool Txt::validateCache(const std::string& filepath, const std::string& cachePat
                metadataVersion[0] ==
 #ifdef SAMOS_PRODUCT
                    (FsHelpers::hasMarkdownExtension(filepath) ? '6' : '4');
-#elif defined(RICKYOS_PRODUCT)
+#elif defined(SAMOS_LEGACY_PRODUCT)
                    (FsHelpers::hasMarkdownExtension(filepath) ? '5' : '2');
 #else
                    '2';
@@ -334,7 +334,7 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
                         std::unique_ptr<BookMetadataCache>& bookMetadataCache, LoadProgress progress) {
   LOG_DBG("TXT", "Build TXT/MD metadata: %s", filepath.c_str());
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (FsHelpers::hasMarkdownExtension(filepath)) {
     char version[4] = {};
     if (Storage.readFileToBuffer((cachePath + "/txt-cache-version").c_str(), version, sizeof(version)) == 1 &&
@@ -387,7 +387,7 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
   if (!progress.reportPercent(10)) return false;
   if (!openChapters(txt, chapters, encoding, count, progress) || count >= UINT16_MAX - 1) return false;
   if (!progress.reportPercent(75)) return false;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const bool markdown = FsHelpers::hasMarkdownExtension(filepath);
 #endif
   // Sequential walk: openChapterIndex validated and rewound the handle;
@@ -399,7 +399,7 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
     char anchor[32];
     snprintf(anchor, sizeof(anchor), "txt-%u", static_cast<unsigned>(chapter.sourceOffset));
     uint8_t level = 0;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     if (markdown) {
       const auto title = txt_chapter_index::markdownTitle(chapter.title, level);
       // inlineText reads and consumes forward; its output never grows the input.
@@ -446,7 +446,7 @@ bool Txt::buildTxtCache(const std::string& filepath, const std::string& cachePat
   if (!Storage.writeFile((cachePath + "/txt-cache-version").c_str(),
 #ifdef SAMOS_PRODUCT
                          FsHelpers::hasMarkdownExtension(filepath) ? "6" : "4"))
-#elif defined(RICKYOS_PRODUCT)
+#elif defined(SAMOS_LEGACY_PRODUCT)
                          FsHelpers::hasMarkdownExtension(filepath) ? "5" :
                                                                    "2"))
 #else

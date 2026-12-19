@@ -11,7 +11,7 @@
 // area-sampled to 160x160 with a 0.35 ink-coverage threshold to keep strokes
 // bold at small disc sizes. No dithering: solid hair / paper face reads
 // cleanest on e-paper and survives the draw-time area-sample downscale.
-// 160x160, MSB-first, 1 = paper, 0 = ink (same convention as rickyAvatars.h).
+// 160x160, MSB-first, 1 = paper, 0 = ink (same convention as samAvatars.h).
 // 3200 bytes of flash. Regenerate from the source image; never edit by hand.
 
 namespace SamosDefaultAvatar {

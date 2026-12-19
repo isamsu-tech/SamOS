@@ -13,7 +13,7 @@
 
 #include "CrossPointSettings.h"
 #include "activities/util/SamNumberPadActivity.h"
-#include "components/RickyClockDigits.h"
+#include "components/SamClockDigits.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sam/SamAlarm.h"
@@ -68,7 +68,7 @@ Layout makeLayout(const GfxRenderer& renderer) {
   const int headerBottom = metrics.topPadding + metrics.headerHeight;
   const int statusLine = renderer.getLineHeight(UI_12_FONT_ID);
   const int hintLine = renderer.getLineHeight(SMALL_FONT_ID);
-  const int capHeight = RickyClockDigits::capHeightBw(kDigitScale);
+  const int capHeight = SamClockDigits::capHeightBw(kDigitScale);
 
   int statusGap = 16;
   int plusGap = 16;
@@ -87,9 +87,9 @@ Layout makeLayout(const GfxRenderer& renderer) {
   hintGap += extra - extra * 35 / 100 - extra * 35 / 100;
 
   Layout layout;
-  const int digitsWidth = RickyClockDigits::widthBw("00:00", kDigitScale);
-  const int pairWidth = 2 * RickyClockDigits::widthBw("0", kDigitScale);
-  const int colonWidth = RickyClockDigits::widthBw(":", kDigitScale);
+  const int digitsWidth = SamClockDigits::widthBw("00:00", kDigitScale);
+  const int pairWidth = 2 * SamClockDigits::widthBw("0", kDigitScale);
+  const int colonWidth = SamClockDigits::widthBw(":", kDigitScale);
   layout.digitsX = (sw - digitsWidth) / 2;
   const int hourCenter = layout.digitsX + pairWidth / 2;
   const int minuteCenter = layout.digitsX + pairWidth + colonWidth + pairWidth / 2;
@@ -393,7 +393,7 @@ void SamAlarmActivity::render(RenderLock&&) {
   char timeText[16];
   snprintf(timeText, sizeof(timeText), "%02u:%02u", static_cast<unsigned>(SETTINGS.samAlarmHour),
            static_cast<unsigned>(SETTINGS.samAlarmMinute));
-  RickyClockDigits::drawBw(renderer, layout.digitsX, layout.digitsY, timeText, kDigitScale);
+  SamClockDigits::drawBw(renderer, layout.digitsX, layout.digitsY, timeText, kDigitScale);
   if (selected == FocusHour || selected == FocusMinute) {
     const Rect& field = selected == FocusHour ? layout.hourField : layout.minuteField;
     renderer.drawRoundedRect(field.x, field.y, field.width, field.height, 3, 16, true);

@@ -36,11 +36,11 @@ enum class SettingAction {
   Plugins,
   KeyboardLayouts,
   HomeButton,
-#ifdef RICKYOS_PRODUCT
-  RickyProfile,
-  RickyScreenRepair,
-  RickyGestures,
-  RickyKeys,
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamProfile,
+  SamScreenRepair,
+  SamGestures,
+  SamKeys,
 #endif
 #ifdef SAMOS_PRODUCT
   SamAlarm,
@@ -225,17 +225,17 @@ class SettingsActivity final : public UiTabListActivity {
   std::vector<SettingInfo> readerSettings;
   std::vector<SettingInfo> controlsSettings;
   std::vector<SettingInfo> systemSettings;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   bool categoryRoot_ = true;
   freeink::ui::ListNav categoryNav_;
-  void openRickyCategory(int index);
-  void backToRickyCategories();
+  void openSamCategory(int index);
+  void backToSamCategories();
   // Move existing entries into these on rebuild; never clone the settings.
   std::vector<SettingInfo> librarySettings;
   std::vector<SettingInfo> connectionSettings;
   std::vector<SettingInfo> fontSettings;
-  void reorganizeRickySettings();
-  static const char* rickySettingDescription(const SettingInfo& setting);
+  void reorganizeSamSettings();
+  static const char* samSettingDescription(const SettingInfo& setting);
 #endif
   const std::vector<SettingInfo>* currentSettings = nullptr;
 
@@ -257,14 +257,14 @@ class SettingsActivity final : public UiTabListActivity {
   void rebuildRowItems();
   void rebuildAccordionRows();
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   static constexpr int categoryCount = 6;
-  static constexpr StrId categoryNames[categoryCount] = {StrId::STR_RICKY_CAT_DISPLAY,    StrId::STR_RICKY_CAT_READER,
-                                                         StrId::STR_RICKY_CAT_CONNECTION, StrId::STR_RICKY_CAT_FONTS,
-                                                         StrId::STR_RICKY_CAT_LIBRARY,    StrId::STR_RICKY_CAT_SYSTEM};
+  static constexpr StrId categoryNames[categoryCount] = {StrId::STR_SAM_CAT_DISPLAY,    StrId::STR_SAM_CAT_READER,
+                                                         StrId::STR_SAM_CAT_CONNECTION, StrId::STR_SAM_CAT_FONTS,
+                                                         StrId::STR_SAM_CAT_LIBRARY,    StrId::STR_SAM_CAT_SYSTEM};
   static constexpr StrId categoryDescriptions[categoryCount] = {
-      StrId::STR_RICKY_DESC_DISPLAY,      StrId::STR_RICKY_DESC_READER, StrId::STR_RICKY_DESC_CONNECTION,
-      StrId::STR_RICKY_FONT_IMPORT_TYPES, StrId::STR_RICKY_DESC_SLEEP,  StrId::STR_RICKY_DESC_SYSTEM};
+      StrId::STR_SAM_DESC_DISPLAY,      StrId::STR_SAM_DESC_READER, StrId::STR_SAM_DESC_CONNECTION,
+      StrId::STR_SAM_FONT_IMPORT_TYPES, StrId::STR_SAM_DESC_SLEEP,  StrId::STR_SAM_DESC_SYSTEM};
 #else
   static constexpr int categoryCount = 4;
   static constexpr StrId categoryNames[categoryCount] = {StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
@@ -317,14 +317,14 @@ class SettingsActivity final : public UiTabListActivity {
   void onExit() override;
   void render(RenderLock&&) override;
   MainTab mainTab() const override {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     return categoryRoot_ ? MainTab::Settings : MainTab::None;
 #else
     return MainTab::Settings;
 #endif
   }
   bool mainTabBackReturnsToTabs() const override {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     return categoryRoot_;
 #else
     return !usesAccordion() || expandedCategories == 0;

@@ -14,8 +14,8 @@
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/home/SamStorageActivity.h"
 #endif
 #ifdef SAMOS_PRODUCT
 #include "sam/SamUiFont.h"
@@ -125,8 +125,8 @@ void UsbDriveActivity::onEnter() {
 
 void UsbDriveActivity::onExit() {
   if (!restartRequested) Storage.endUsbDrive();
-#ifdef RICKYOS_PRODUCT
-  RickyStorageActivity::invalidateScan();  // files may have arrived or left
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamStorageActivity::invalidateScan();  // files may have arrived or left
 #endif
   // Only once the card is ours again; on the restart path the host still owns
   // it and the next boot's verify sees the changes anyway.

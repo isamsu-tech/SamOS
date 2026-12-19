@@ -25,9 +25,9 @@ void BootActivity::onEnter() {
 }
 
 void BootActivity::renderSplash() {
-#if defined(RICKYOS_PRODUCT) && !defined(SAMOS_PRODUCT)
+#if defined(SAMOS_LEGACY_PRODUCT) && !defined(SAMOS_PRODUCT)
   // One complete static mark; wake and PostOta keep their separate lifecycle.
-  GUI.drawRickyPowerScreen(renderer, false, false);
+  GUI.drawSamPowerScreen(renderer, false, false);
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);
   return;
 #endif
@@ -35,7 +35,7 @@ void BootActivity::renderSplash() {
 #ifdef SAMOS_PRODUCT
   // SamOS v1.1: the generic splash path used the default FAST refresh and
   // the first frame never established on the Metalio panel (screen kept the
-  // pre-flash image while touch/haptics ran). RickyOS parity is an explicit
+  // pre-flash image while touch/haptics ran). SamOS parity is an explicit
   // FULL waveform for the boot frame; do the same here.
   LOG_INF("SAMOS", "boot splash present (FULL)");
   renderer.displayBuffer(HalDisplay::FULL_REFRESH);

@@ -133,7 +133,7 @@ TEST_F(TxtChapterCacheTest, DetectsAndCachesGbkChapterTitles) {
 
 }  // namespace
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 TEST_F(TxtChapterCacheTest, MarkdownIndexesAtxOutsideFencesAndRejectsOldCache) {
   const std::string source =
       "\xEF\xBB\xBF# 标题\r\n正文\n##\t**小节** ##\n```cpp\n# 假标题\n````\n"

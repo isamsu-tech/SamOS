@@ -275,7 +275,7 @@ class FileBrowserActivity final : public UiListActivity {
   bool preventAutoSleep() override { return copyActive || batchActive; }
   void render(RenderLock&& lock) override;
   MainTab mainTab() const override {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // File navigation is a child of Storage, not the book shelf.
     return MainTab::None;
 #else

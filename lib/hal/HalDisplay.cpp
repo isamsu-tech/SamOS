@@ -227,22 +227,22 @@ uint8_t* HalDisplay::beginGrayscale16() { return einkDisplay.beginGrayscale16();
 bool HalDisplay::commitGrayscale16() { return einkDisplay.commitGrayscale16(); }
 
 void HalDisplay::setNextGray16Profile(const uint8_t profile) {
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
-  freeink::epdiyLcdSetGray16Profile(profile);  // added by scripts/patch_rickyos_epdiy.py
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
+  freeink::epdiyLcdSetGray16Profile(profile);  // added by scripts/patch_samos_epdiy.py
 #else
   (void)profile;
 #endif
 }
 void HalDisplay::railsOffIfIdle(const uint32_t idleMs) {
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
-  freeink::epdiyLcdRailsOffIfIdle(idleMs);  // added by scripts/patch_rickyos_epdiy.py
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
+  freeink::epdiyLcdRailsOffIfIdle(idleMs);  // added by scripts/patch_samos_epdiy.py
 #else
   (void)idleMs;
 #endif
 }
 bool HalDisplay::restartPanel() {
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
-  return freeink::epdiyLcdRestart();  // added by scripts/patch_rickyos_epdiy.py
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
+  return freeink::epdiyLcdRestart();  // added by scripts/patch_samos_epdiy.py
 #else
   return false;
 #endif

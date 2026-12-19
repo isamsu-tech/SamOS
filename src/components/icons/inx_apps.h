@@ -287,7 +287,7 @@ constexpr const uint8_t* get(const UIIcon icon) {
       return Achievements.data();
     case UIIcon::Gomoku:
       return Gomoku.data();
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
     case UIIcon::Sudoku:
       return Sudoku.data();
     case UIIcon::Sokoban:
