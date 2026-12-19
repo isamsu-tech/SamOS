@@ -61,8 +61,8 @@
 #include "util/ScreenshotUtil.h"
 #include "util/Timezones.h"
 #include "util/UserGuide.h"
-#ifdef RICKYOS_PRODUCT
-#include "util/RickyStorageLayout.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "util/SamStorageLayout.h"
 #endif
 #ifdef SAMOS_PRODUCT
 #include "sam/SamAudio.h"
@@ -95,12 +95,12 @@ static unsigned long lastX4ProPowerClickAt = 0;
 
 namespace {
 constexpr unsigned long X4PRO_POWER_DOUBLE_CLICK_MS = 500;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // Side key held this long powers off; anything shorter toggles Standby.
-constexpr unsigned long RICKY_POWER_OFF_HOLD_MS = 2000;
-constexpr bool kRickyPowerModel = true;
+constexpr unsigned long SAM_POWER_OFF_HOLD_MS = 2000;
+constexpr bool kSamPowerModel = true;
 #else
-constexpr bool kRickyPowerModel = false;
+constexpr bool kSamPowerModel = false;
 #endif
 constexpr unsigned long X4PRO_POWER_CLICK_MAX_HOLD_MS = 300;
 #if CROSSPOINT_CAP_SOUND_FEEDBACK
@@ -175,11 +175,11 @@ static bool wakePowerReleasePending = false;
 #include <builtinFonts/notoserif_cjk_8_samosui.h>
 #include <ZhConvert.h>
 static const EpdFontData& cjk12Data = notosans_cjk_12_samos;
-#elif defined(RICKYOS_PRODUCT) && defined(CROSSMUX_UI_PROFILE_HIGH_DPI)
+#elif defined(SAMOS_LEGACY_PRODUCT) && defined(CROSSMUX_UI_PROFILE_HIGH_DPI)
 // The product's only built-in CJK reading/UI size adds GB2312 level 1 (titles,
 // author names); the shared 8/10/12pt set stays as is for other targets.
-#include <builtinFonts/notosans_cjk_12_rickyos.h>
-static const EpdFontData& cjk12Data = notosans_cjk_12_rickyos;
+#include <builtinFonts/notosans_cjk_12_samos_legacy.h>
+static const EpdFontData& cjk12Data = notosans_cjk_12_samos_legacy;
 #else
 static const EpdFontData& cjk12Data = notosans_cjk_12;
 #endif
@@ -530,18 +530,18 @@ void enterDeepSleep(bool fromTimeout = false) {
   // floor now so a later cold boot resumes from it.
   trustedtime::note();
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // One source of truth: the Standby & power-off page. The separate "keep the page on
   // automatic sleep" switch could stay on after the mode changed and override it.
   const bool isQuickResumeSleep =
-      SETTINGS.rickySleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME;
+      SETTINGS.samSleepScreenMode() == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME;
 #else
   const bool isQuickResumeSleep =
       SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::QUICK_RESUME ||
       (fromTimeout &&
        SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT);
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Network progress/toasts must not replace any part of a retained reading page.
   deliverSleepPluginEvents(isQuickResumeSleep);
 #else
@@ -964,12 +964,12 @@ void setup() {
   const bool recentsLoaded = RECENT_BOOKS.loadFromFile();
   if (!recoveryFirmwareMode && !HalSystem::isRebootFromPanic()) UserGuide::prepare(recentsLoaded);
   READING_STATS.loadFromFile();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Fixed folders, and the one-time move of legacy books into /books. Runs after
   // recents and statistics load so their paths follow the moved books.
   if (!recoveryFirmwareMode) {
-    RickyStorageLayout::ensureFolders();
-    RickyStorageLayout::migrateLegacyBooks();
+    SamStorageLayout::ensureFolders();
+    SamStorageLayout::migrateLegacyBooks();
   }
 #endif
   ACHIEVEMENTS.loadFromFile();
@@ -1201,7 +1201,7 @@ void setup() {
 }
 
 void loop() {
-#ifdef RICKYOS_STANDBY_DIAG
+#ifdef SAMOS_STANDBY_DIAG
   standby_diag::dumpWhenAwake();
 #endif
   static unsigned long maxLoopDuration = 0;
@@ -1330,7 +1330,7 @@ void loop() {
     lastActivityTime = millis();         // Reset inactivity timer
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Standby closes itself on a key press that woke its light sleep, which this loop
   // never saw as input: leaving Standby is activity, or idle would reopen it at once.
   static bool standbyWasShowing = false;
@@ -1405,8 +1405,8 @@ void loop() {
     return;
   }
 
-#ifdef RICKYOS_PRODUCT
-  // RickyOS power model: Standby keeps the device on (the page under it stays in
+#ifdef SAMOS_LEGACY_PRODUCT
+  // SamOS power model: Standby keeps the device on (the page under it stays in
   // memory, the clock light-sleeps between minutes); power-off is the PMU cut, whose
   // only way back is holding the side key. Standby asks for the power-off itself
   // once it has run for the auto power-off time.
@@ -1446,7 +1446,7 @@ void loop() {
                                         SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::SLEEP &&
                                         gpio.getPowerButtonHeldTime() <= X4PRO_POWER_CLICK_MAX_HOLD_MS;
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Side key: a short press toggles Standby, a hold powers off (the same hold turns
   // the device back on). The PMU reports the key over the I2C bus it shares with
   // touch, and a failed poll reads as released: a release only counts after the key
@@ -1468,7 +1468,7 @@ void loop() {
         holdHandled = false;
       }
       lastDownAt = now;
-      if (!wakePressPending && !holdHandled && now >= allowSleepAt && now - pressedAt >= RICKY_POWER_OFF_HOLD_MS) {
+      if (!wakePressPending && !holdHandled && now >= allowSleepAt && now - pressedAt >= SAM_POWER_OFF_HOLD_MS) {
         holdHandled = true;
         LOG_DBG("MAIN", "Side key held %lums, powering off", now - pressedAt);
         enterDeepSleep();
@@ -1519,7 +1519,7 @@ void loop() {
 #endif
   }
 #endif
-#if defined(SAMOS_PRODUCT) && defined(RICKYOS_PRODUCT)
+#if defined(SAMOS_PRODUCT) && defined(SAMOS_LEGACY_PRODUCT)
   // Global physical-key actions with no logical button (Settings -> System
   // -> Keys). Logical-button actions dispatch inside MappedInputManager and
   // Home through wasHomeGesture(); refresh joins the forced-refresh check
@@ -1550,7 +1550,7 @@ void loop() {
     sam::SamAudio::instance().volumeStep(-1);
   }
 #endif
-  if (!kRickyPowerModel && !x4ProAwaitingClickWindow && powerReleasedSinceWake && millis() >= allowSleepAt &&
+  if (!kSamPowerModel && !x4ProAwaitingClickWindow && powerReleasedSinceWake && millis() >= allowSleepAt &&
       gpio.isPressed(HalGPIO::BTN_POWER) && gpio.getPowerButtonHeldTime() > SETTINGS.getPowerButtonDuration()) {
     // If the screenshot combination is potentially being pressed, don't sleep
     if (gpio.isPressed(HalGPIO::BTN_DOWN)) {

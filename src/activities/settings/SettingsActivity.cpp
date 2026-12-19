@@ -28,13 +28,13 @@
 #include "CrossPointSettings.h"
 #include "DictionaryDownloadActivity.h"
 #include "FontDownloadActivity.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "FontLibraryActivity.h"
-#include "RickyProfileActivity.h"
+#include "SamProfileActivity.h"
 #include "activities/util/ImageViewerActivity.h"
-#include "components/RickyPageUi.h"
-#include "components/RickyProfile.h"
-#include "components/icons/rickyPageIcons.h"
+#include "components/SamPageUi.h"
+#include "components/SamProfile.h"
+#include "components/icons/samPageIcons.h"
 #endif
 #include "HomeButtonSettingsActivity.h"
 #include "InxItemLayout.h"
@@ -70,9 +70,9 @@
 #include "util/ButtonNavigator.h"
 #include "util/ReadingBackground.h"
 #include "util/SystemSettingsReset.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/settings/RickyOptionListActivity.h"
-#include "util/RickyStorageLayout.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/settings/SamOptionListActivity.h"
+#include "util/SamStorageLayout.h"
 #endif
 #ifdef SAMOS_PRODUCT
 #include "activities/settings/SamAlarmActivity.h"
@@ -84,9 +84,9 @@
 namespace fui = freeink::ui;
 
 namespace {
-// Image pickers open where RickyOS keeps pictures; other builds start at the root.
-#ifdef RICKYOS_PRODUCT
-constexpr const char* kImagePickerStart = RickyStorageLayout::IMAGES;
+// Image pickers open where SamOS keeps pictures; other builds start at the root.
+#ifdef SAMOS_LEGACY_PRODUCT
+constexpr const char* kImagePickerStart = SamStorageLayout::IMAGES;
 #else
 constexpr const char* kImagePickerStart = "/";
 #endif
@@ -307,8 +307,8 @@ class InxAboutActivity final : public Activity {
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
     : UiTabListActivity("Settings", renderer, mappedInput) {}
 
-#ifdef RICKYOS_PRODUCT
-void SettingsActivity::reorganizeRickySettings() {
+#ifdef SAMOS_LEGACY_PRODUCT
+void SettingsActivity::reorganizeSamSettings() {
   // These bounded vectors live only with this Activity and are released with
   // the other lists before a memory-hungry child. Moves retain all enum values,
   // persistence keys, accessors and action handlers without cloning settings.
@@ -335,7 +335,7 @@ void SettingsActivity::reorganizeRickySettings() {
   //   fit and filter, when Standby starts and when it powers off;
   // - every touch gesture is on the Gestures page, every key on the Keys page;
   // - Read Pico has no Confirm key for the long-press function, and plugins / SD
-  //   firmware update are not part of RickyOS (Profile is the card on top of Settings).
+  //   firmware update are not part of SamOS (Profile is the card on top of Settings).
   const auto elsewhere = [](const SettingInfo& setting) {
     const auto field = setting.valuePtr;
     if (field == &CrossPointSettings::sleepScreen || field == &CrossPointSettings::standbyOverlay ||
@@ -393,7 +393,7 @@ void SettingsActivity::reorganizeRickySettings() {
       if (setting.valuePtr == &CrossPointSettings::samUiFontFamily) return 0;
       if (setting.valuePtr == &CrossPointSettings::samUiFontSize) return 1;
       if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return 2;
-      if (setting.valuePtr == &CrossPointSettings::rickyAutoOffIndex) return 3;
+      if (setting.valuePtr == &CrossPointSettings::samAutoOffIndex) return 3;
       return 4;
     };
     std::stable_sort(displaySettings.begin(), displaySettings.end(),
@@ -410,9 +410,9 @@ void SettingsActivity::reorganizeRickySettings() {
   // System: Gestures and Keys first, then what is left.
   systemSettings.reserve(systemSettings.size() + controlsSettings.size() + 2);
   moveMatching(controlsSettings, systemSettings, [](const SettingInfo&) { return true; });
-  systemSettings.insert(systemSettings.begin(), SettingInfo::Action(StrId::STR_RICKY_KEYS, SettingAction::RickyKeys));
+  systemSettings.insert(systemSettings.begin(), SettingInfo::Action(StrId::STR_SAM_KEYS, SettingAction::SamKeys));
   systemSettings.insert(systemSettings.begin(),
-                        SettingInfo::Action(StrId::STR_RICKY_GESTURES, SettingAction::RickyGestures));
+                        SettingInfo::Action(StrId::STR_SAM_GESTURES, SettingAction::SamGestures));
 #ifdef SAMOS_PRODUCT
   // Power-off last on the System page (appended here, after the controls
   // rows moved in above, so it really is the final row): easy to find, away
@@ -422,23 +422,23 @@ void SettingsActivity::reorganizeRickySettings() {
 #endif
   for (auto& setting : displaySettings) {
     if (setting.valuePtr == &CrossPointSettings::sleepScreenCoverMode) {
-      setting.nameId = StrId::STR_RICKY_COVER_FIT;
+      setting.nameId = StrId::STR_SAM_COVER_FIT;
     } else if (setting.valuePtr == &CrossPointSettings::sleepScreenCoverFilter) {
-      setting.nameId = StrId::STR_RICKY_COVER_FILTER;
+      setting.nameId = StrId::STR_SAM_COVER_FILTER;
     }
   }
 }
 
-const char* SettingsActivity::rickySettingDescription(const SettingInfo& setting) {
-  if (setting.valuePtr == &CrossPointSettings::sleepScreen) return tr(STR_RICKY_HELP_LOCK);
-  if (setting.valuePtr == &CrossPointSettings::quickResumeSleepScreen) return tr(STR_RICKY_HELP_KEEP_PAGE);
-  if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return tr(STR_RICKY_HELP_TIMEOUT);
-  if (setting.valuePtr == &CrossPointSettings::rickyAutoOffIndex) return tr(STR_RICKY_HELP_AUTO_OFF);
-  if (setting.valuePtr == &CrossPointSettings::shortPwrBtn) return tr(STR_RICKY_HELP_POWER);
-  if (setting.valuePtr == &CrossPointSettings::refreshFrequency) return tr(STR_RICKY_HELP_REFRESH);
-  if (setting.action == SettingAction::RestoreSystemSettings) return tr(STR_RICKY_HELP_RESET);
-  if (setting.action == SettingAction::AppVisibility) return tr(STR_RICKY_HELP_APPS);
-  if (setting.action == SettingAction::RickyScreenRepair) return tr(STR_RICKY_HELP_SCREEN_REPAIR);
+const char* SettingsActivity::samSettingDescription(const SettingInfo& setting) {
+  if (setting.valuePtr == &CrossPointSettings::sleepScreen) return tr(STR_SAM_HELP_LOCK);
+  if (setting.valuePtr == &CrossPointSettings::quickResumeSleepScreen) return tr(STR_SAM_HELP_KEEP_PAGE);
+  if (setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes) return tr(STR_SAM_HELP_TIMEOUT);
+  if (setting.valuePtr == &CrossPointSettings::samAutoOffIndex) return tr(STR_SAM_HELP_AUTO_OFF);
+  if (setting.valuePtr == &CrossPointSettings::shortPwrBtn) return tr(STR_SAM_HELP_POWER);
+  if (setting.valuePtr == &CrossPointSettings::refreshFrequency) return tr(STR_SAM_HELP_REFRESH);
+  if (setting.action == SettingAction::RestoreSystemSettings) return tr(STR_SAM_HELP_RESET);
+  if (setting.action == SettingAction::AppVisibility) return tr(STR_SAM_HELP_APPS);
+  if (setting.action == SettingAction::SamScreenRepair) return tr(STR_SAM_HELP_SCREEN_REPAIR);
 #ifdef SAMOS_PRODUCT
   if (setting.action == SettingAction::SamPowerOff) return tr(STR_SAM_POWER_OFF_HELP);
 #endif
@@ -459,7 +459,7 @@ void SettingsActivity::rebuildSettingsLists() {
   readerSettings.clear();
   controlsSettings.clear();
   systemSettings.clear();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   librarySettings.clear();
   connectionSettings.clear();
   fontSettings.clear();
@@ -559,10 +559,10 @@ void SettingsActivity::rebuildSettingsLists() {
   // retain the upstream proxy and release-channel UI.
 #ifdef SAMOS_PRODUCT
   // Single-slot layout: no OTA or SD firmware update; whole-image flashing only.
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_RICKY_SCREEN_REPAIR, SettingAction::RickyScreenRepair));
-#elif defined(RICKYOS_PRODUCT)
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_RICKYOS_FIRMWARE_UPDATE, SettingAction::CheckForUpdates));
-  systemSettings.push_back(SettingInfo::Action(StrId::STR_RICKY_SCREEN_REPAIR, SettingAction::RickyScreenRepair));
+  systemSettings.push_back(SettingInfo::Action(StrId::STR_SAM_SCREEN_REPAIR, SettingAction::SamScreenRepair));
+#elif defined(SAMOS_LEGACY_PRODUCT)
+  systemSettings.push_back(SettingInfo::Action(StrId::STR_SAMOS_FIRMWARE_UPDATE, SettingAction::CheckForUpdates));
+  systemSettings.push_back(SettingInfo::Action(StrId::STR_SAM_SCREEN_REPAIR, SettingAction::SamScreenRepair));
 #else
   systemSettings.push_back(SettingInfo::Action(StrId::STR_CHECK_UPDATES, SettingAction::CheckForUpdates));
 #endif
@@ -596,8 +596,8 @@ void SettingsActivity::rebuildSettingsLists() {
   readerSettings.push_back(SettingInfo::Action(StrId::STR_CUSTOMISE_STATUS_BAR, SettingAction::CustomiseStatusBar));
   readerSettings.push_back(SettingInfo::Action(StrId::STR_READING_STATS, SettingAction::ReadingStatsSettings));
 
-#ifdef RICKYOS_PRODUCT
-  reorganizeRickySettings();
+#ifdef SAMOS_LEGACY_PRODUCT
+  reorganizeSamSettings();
   currentSettings = &settingsForCategory(selectedCategoryIndex);
 #else
   // Update currentSettings pointer and count for the active category
@@ -628,7 +628,7 @@ void SettingsActivity::onEnter() {
   // from the base's per-tab nav reset)
   selectedCategoryIndex = 0;
   expandedCategories = 0;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   categoryRoot_ = true;
   categoryNav_.reset();
   app.on(
@@ -636,7 +636,7 @@ void SettingsActivity::onEnter() {
       [](const fui::ActionEvent&, void* user) {
         auto& self = *static_cast<SettingsActivity*>(user);
         self.app.clearTapFlash();
-        self.startActivityForResultWith<RickyProfileActivity>([](const ActivityResult&) {});
+        self.startActivityForResultWith<SamProfileActivity>([](const ActivityResult&) {});
       },
       this);
 #endif
@@ -651,7 +651,7 @@ void SettingsActivity::onEnter() {
 
 void SettingsActivity::selectCategory(const int categoryIndex) {
   selectedCategoryIndex = categoryIndex;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   currentSettings = &settingsForCategory(selectedCategoryIndex);
 #else
   switch (selectedCategoryIndex) {
@@ -679,7 +679,7 @@ void SettingsActivity::selectCategory(const int categoryIndex) {
 // list changes, never from buildScreen(), which only refreshes rowValues_
 // content and rowItems_[].value pointers in place.
 void SettingsActivity::rebuildRowItems() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const size_t count = static_cast<size_t>(listCount());
   rowValues_.resize(count);
   rowItems_.clear();
@@ -687,7 +687,7 @@ void SettingsActivity::rebuildRowItems() {
   for (size_t i = 0; i < count; ++i) {
     fui::ListItem item;
     item.label = categoryRoot_ ? I18N.get(categoryNames[i]) : I18N.get((*currentSettings)[i].nameId);
-    item.subtitle = categoryRoot_ ? I18N.get(categoryDescriptions[i]) : rickySettingDescription((*currentSettings)[i]);
+    item.subtitle = categoryRoot_ ? I18N.get(categoryDescriptions[i]) : samSettingDescription((*currentSettings)[i]);
     item.actionValue = static_cast<int16_t>(i);
     rowItems_.push_back(item);
   }
@@ -710,7 +710,7 @@ void SettingsActivity::rebuildRowItems() {
 }
 
 int SettingsActivity::listCount() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return categoryRoot_ ? categoryCount : settingsCount;
 #else
   return usesAccordion() ? InxAccordionGeometry::visibleCount(accordionSettingCounts(), expandedCategories)
@@ -719,15 +719,15 @@ int SettingsActivity::listCount() const {
 }
 
 freeink::ui::ListNav& SettingsActivity::activeNav() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return nav;
 #else
   return usesAccordion() ? nav : UiTabListActivity::activeNav();
 #endif
 }
 
-#ifdef RICKYOS_PRODUCT
-void SettingsActivity::openRickyCategory(const int index) {
+#ifdef SAMOS_LEGACY_PRODUCT
+void SettingsActivity::openSamCategory(const int index) {
   if (index < 0 || index >= categoryCount) return;
   RenderLock lock(*this);
   closeRouting();
@@ -743,7 +743,7 @@ void SettingsActivity::openRickyCategory(const int index) {
   requestUpdate();
 }
 
-void SettingsActivity::backToRickyCategories() {
+void SettingsActivity::backToSamCategories() {
   RenderLock lock(*this);
   closeRouting();
   categoryRoot_ = true;
@@ -767,9 +767,9 @@ void SettingsActivity::rebuildAccordionRows() {
                                  : std::string("  ") + I18N.get(settingsForCategory(row.category)[row.setting].nameId);
     fui::ListItem item;
     item.label = rowLabels_[index].c_str();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     item.subtitle = category ? I18N.get(categoryDescriptions[row.category])
-                             : rickySettingDescription(settingsForCategory(row.category)[row.setting]);
+                             : samSettingDescription(settingsForCategory(row.category)[row.setting]);
 #endif
     item.actionValue = static_cast<int16_t>(index);
     if (category) item.state = fui::StateEmphasized;
@@ -788,7 +788,7 @@ void SettingsActivity::onTabAction(const int index) {
 
 void SettingsActivity::activateIndex(const int index) {
   if (optionPopup.isActive()) return;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (index < 0 || index >= listCount()) return;
   app.clearTapFlash();
   if (categoryRoot_) {
@@ -803,7 +803,7 @@ void SettingsActivity::activateIndex(const int index) {
       }
       return;
     }
-    openRickyCategory(index);
+    openSamCategory(index);
   } else {
     // Existing action/value bindings read a one-based per-category ring.
     tabNavs[selectedCategoryIndex].selected = index + 1;
@@ -836,7 +836,7 @@ void SettingsActivity::activateIndex(const int index) {
 }
 
 void SettingsActivity::onRowAction(const fui::ActionEvent& event) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   UiListActivity::onRowAction(event);
   return;
 #endif
@@ -905,14 +905,14 @@ void SettingsActivity::stepTab(const int direction) {
 }
 
 bool SettingsActivity::handleButtons() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
     activateIndex(nav.selected);
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
     if (!categoryRoot_)
-      backToRickyCategories();
+      backToSamCategories();
     else if (!usesMainTabBar()) {
       SETTINGS.saveToFile();
       onGoHome();
@@ -937,9 +937,9 @@ bool SettingsActivity::handleButtons() {
         nav.follow(listCount());
         requestUpdate();
       }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       else if (!UITheme::getInstance().hasMainTabs()) {
-        // RickyOS keeps the same grouped settings in legacy themes too.
+        // SamOS keeps the same grouped settings in legacy themes too.
         SETTINGS.saveToFile();
         onGoHome();
       }
@@ -974,7 +974,7 @@ bool SettingsActivity::handleButtons() {
 }
 
 bool SettingsActivity::usesAccordion() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return true;
 #else
   return UITheme::getInstance().hasMainTabs();
@@ -988,7 +988,7 @@ const std::vector<SettingInfo>& SettingsActivity::settingsForCategory(const int 
     case 1:
       return readerSettings;
     case 2:
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       return connectionSettings;
     case 3:
       return fontSettings;
@@ -1006,7 +1006,7 @@ const std::vector<SettingInfo>& SettingsActivity::settingsForCategory(const int 
 
 std::array<int, SettingsActivity::categoryCount> SettingsActivity::accordionSettingCounts() const {
   return {static_cast<int>(displaySettings.size()),    static_cast<int>(readerSettings.size()),
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
           static_cast<int>(connectionSettings.size()), static_cast<int>(fontSettings.size()),
           static_cast<int>(librarySettings.size()),
 #else
@@ -1022,7 +1022,7 @@ void SettingsActivity::toggleAccordionCategory(const int categoryIndex) {
     dictionariesLoaded = true;
     rebuildSettingsLists();
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // One open group at a time keeps the small-screen list understandable.
   expandedCategories = (expandedCategories & mask) ? 0 : mask;
 #else
@@ -1081,7 +1081,7 @@ void SettingsActivity::toggleCurrentSetting() {
     const uint8_t currentValue = SETTINGS.*(setting.valuePtr);
     const auto enumLabels = setting.enumLabels();
     bool showPicker = enumLabels.size() > 2;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     const bool switchLabels =
         enumLabels.size() == 2 && enumLabels[0] == StrId::STR_STATE_OFF && enumLabels[1] == StrId::STR_STATE_ON;
     showPicker = enumLabels.size() > 1 && !switchLabels;
@@ -1119,7 +1119,7 @@ void SettingsActivity::toggleCurrentSetting() {
                                     : static_cast<uint8_t>(setting.enumStringValues.size());
     const uint8_t cur = setting.valueGetter();
     bool showPicker = totalValues > 2 || setting.managedEnumPicker;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     const auto enumLabels = setting.enumLabels();
     const bool switchLabels =
         enumLabels.size() == 2 && enumLabels[0] == StrId::STR_STATE_OFF && enumLabels[1] == StrId::STR_STATE_ON;
@@ -1269,14 +1269,14 @@ void SettingsActivity::toggleCurrentSetting() {
       case SettingAction::ClearCache:
         startActivityForResultWith<ClearCacheActivity>(resultHandler);
         break;
-#ifdef RICKYOS_PRODUCT
-      case SettingAction::RickyGestures:
-        startActivityForResultWith<RickyOptionListActivity>(resultHandler, RickyOptionLists::gestures());
+#ifdef SAMOS_LEGACY_PRODUCT
+      case SettingAction::SamGestures:
+        startActivityForResultWith<SamOptionListActivity>(resultHandler, SamOptionLists::gestures());
         break;
-      case SettingAction::RickyKeys:
-        startActivityForResultWith<RickyOptionListActivity>(resultHandler, RickyOptionLists::keys());
+      case SettingAction::SamKeys:
+        startActivityForResultWith<SamOptionListActivity>(resultHandler, SamOptionLists::keys());
         break;
-      case SettingAction::RickyScreenRepair: {
+      case SettingAction::SamScreenRepair: {
         // Residual charge in the film shows old screens through new ones. Full GC16
         // black/white pairs are DC-balanced and drive every pixel through both
         // extremes, which is the usual way to bring a stressed panel back.
@@ -1287,7 +1287,7 @@ void SettingsActivity::toggleCurrentSetting() {
         // survives full refreshes; rebuilding it first is what a reboot used to fix.
         display.restartPanel();
 #endif
-        GUI.drawPopup(renderer, tr(STR_RICKY_SCREEN_REPAIRING));
+        GUI.drawPopup(renderer, tr(STR_SAM_SCREEN_REPAIRING));
         for (int i = 0; i < kCycles; ++i) {
           renderer.clearScreen(0x00);
           renderer.displayBuffer(HalDisplay::FULL_REFRESH);
@@ -1298,8 +1298,8 @@ void SettingsActivity::toggleCurrentSetting() {
         requestUpdate();
         break;
       }
-      case SettingAction::RickyProfile:
-        startActivityForResultWith<RickyProfileActivity>(resultHandler);
+      case SettingAction::SamProfile:
+        startActivityForResultWith<SamProfileActivity>(resultHandler);
         break;
 #endif
       case SettingAction::RestoreSystemSettings:
@@ -1315,7 +1315,7 @@ void SettingsActivity::toggleCurrentSetting() {
 #endif
       case SettingAction::DownloadFonts:
         releaseListsForMemoryHungryChild();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
         if (!startActivityForResultWith<FontLibraryActivity>(resultHandler)) {
 #else
         if (!startActivityForResultWith<FontDownloadActivity>(resultHandler)) {
@@ -1388,7 +1388,7 @@ void SettingsActivity::toggleCurrentSetting() {
     applyUiSettingChange(changedValuePtr);
   } else {
     rebuildSettingsLists();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     activeNav().selected = std::clamp(selectedSetting, 0, std::max(0, settingsCount - 1));
 #else
     activeNav().selected = std::min(ringPos(), settingsCount);
@@ -1475,7 +1475,7 @@ void SettingsActivity::releaseListsForMemoryHungryChild() {
   std::vector<SettingInfo>().swap(readerSettings);
   std::vector<SettingInfo>().swap(controlsSettings);
   std::vector<SettingInfo>().swap(systemSettings);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   std::vector<SettingInfo>().swap(librarySettings);
   std::vector<SettingInfo>().swap(connectionSettings);
   std::vector<SettingInfo>().swap(fontSettings);
@@ -1633,7 +1633,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     }
   };
   const auto& metrics = UITheme::getInstance().getMetrics();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Do not thicken every glyph in the list (including small help text).
   // Category emphasis uses the list's font style; reading bold stays independent.
   constexpr bool boldChineseCategories = false;
@@ -1649,7 +1649,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
       static_cast<int16_t>(content.y), static_cast<int16_t>(renderer.getScreenWidth() - content.x - content.width),
       static_cast<int16_t>(renderer.getScreenHeight() - content.y - content.height), static_cast<int16_t>(content.x)});
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (categoryRoot_) {
     const auto& theme = screen.theme();
     auto& target = screen.target();
@@ -1661,7 +1661,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     auto pageTitle = theme.titleText;
     pageTitle.bold = true;
     {
-      RickyPageUi::Bold heading(renderer, 2);
+      SamPageUi::Bold heading(renderer, 2);
       target.text(screen.takeTop(target.lineHeight(theme.titleText.font), gap * 2), tr(STR_SETTINGS_TITLE), pageTitle);
     }
     // Profile card, then the categories as Boox-style icon cards in two columns.
@@ -1680,22 +1680,22 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     const int cellHeight = std::clamp(roomy, baseCell, baseCell * 13 / 10);
     const int needed = profileHeight + cellHeight * rows + gap * rows;
     const int section = gap + std::clamp((screen.body().height - needed) / 3, 0, gap * 2);
-    RickyProfile::drawCard(screen, renderer, screen.takeTop(profileHeight, section), ACTION_TAB_USER + 20);
-    const int selected = RickyPageUi::syncNav(nav, categoryCount);
+    SamProfile::drawCard(screen, renderer, screen.takeTop(profileHeight, section), ACTION_TAB_USER + 20);
+    const int selected = SamPageUi::syncNav(nav, categoryCount);
     const bool focus = showMainTabContentSelection();
-    const freeink::Icon* icons[] = {&icon_ricky_display_40, &icon_ricky_reader_40, &icon_ricky_network_40,
-                                    &icon_ricky_fonts_40,   &icon_ricky_folder_40, &icon_ricky_system_40};
+    const freeink::Icon* icons[] = {&icon_sam_display_40, &icon_sam_reader_40, &icon_sam_network_40,
+                                    &icon_sam_fonts_40,   &icon_sam_folder_40, &icon_sam_system_40};
     static_assert(sizeof(icons) / sizeof(icons[0]) == categoryCount);
     const auto grid = screen.takeTop(cellHeight * rows + gap * (rows - 1), 0);
     auto label = theme.bodyText;
     label.maxLines = 1;
     for (int i = 0; i < categoryCount; ++i) {
-      const auto rect = RickyPageUi::uiRect(
-          RickyPageLayout::cell(Rect{grid.x, grid.y, grid.width, grid.height}, i, categoryCount, gap, columns));
-      RickyPageUi::card(target, rect, focus && selected == i);
+      const auto rect = SamPageUi::uiRect(
+          SamPageLayout::cell(Rect{grid.x, grid.y, grid.width, grid.height}, i, categoryCount, gap, columns));
+      SamPageUi::card(target, rect, focus && selected == i);
       screen.frame().hit(rect, ACTION_ROW, i, fui::InputTouch);
       const int middle = rect.y + rect.height / 2;
-      RickyPageUi::pageIcon(target, renderer, rect.x + pad, middle, *icons[i]);
+      SamPageUi::pageIcon(target, renderer, rect.x + pad, middle, *icons[i]);
       const int x = rect.x + pad + icons[i]->w + gap;
       target.text(fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(middle - bodyHeight / 2),
                             static_cast<int16_t>(rect.right() - x - pad), static_cast<int16_t>(bodyHeight)},
@@ -1730,7 +1730,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     const auto counts = accordionSettingCounts();
     for (int i = 0; i < listCount(); ++i) {
       const auto row = InxAccordionGeometry::rowAt(counts, expandedCategories, i);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       // The whole category row is already interactive; no redundant command label.
       rowValues_[i] = row.isCategory() ? "" : settingValueText(settingsForCategory(row.category)[row.setting]);
 #else
@@ -1748,7 +1748,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
     props.inputMask = fui::InputTouch;
     props.labelText = screen.theme().bodyText;
     props.valueText = screen.theme().bodyText;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     props.labelText.maxLines = 2;
     props.subtitleText = screen.theme().smallText;
     props.subtitleText.maxLines = 2;
@@ -1813,7 +1813,7 @@ void SettingsActivity::drawChrome() {
   // Version rides in the header's trailing label slot: the footer position
   // conflicts with button hints on non-touch devices.
   drawPageHeader(Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
                  categoryRoot_ ? tr(STR_SETTINGS_TITLE) : I18N.get(categoryNames[selectedCategoryIndex]),
                  categoryRoot_ ? CROSSPOINT_VERSION : nullptr);
 #else
@@ -1822,7 +1822,7 @@ void SettingsActivity::drawChrome() {
 }
 
 void SettingsActivity::drawFooter() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const auto productLabels = mainTabButtonLabels(tr(STR_BACK), tr(STR_SELECT), listCount() > 1);
   GUI.drawButtonHints(renderer, productLabels.btn1, productLabels.btn2, productLabels.btn3, productLabels.btn4);
   return;

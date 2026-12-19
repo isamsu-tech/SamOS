@@ -1112,7 +1112,7 @@ index d5988d0..8e863ea 100644
    // from FsBlockDeviceInterface, so the card object IS a block device — no
    // second driver is needed for the SPI path).
    FsBlockDeviceInterface* rawBlockDevice();
-+  // RICKYOS_VOLUME_ACCESS: the mounted volume, for geometry reads (fatType,
++  // SAMOS_VOLUME_ACCESS: the mounted volume, for geometry reads (fatType,
 +  // fatStartSector, ...). Caller holds the storage lock.
 +  FsVolume& mountedVolume() { return vol(); }
    // End the FsVolume mount while keeping the block device alive for a raw
@@ -1130,7 +1130,7 @@ index 1b5aaf6..dd7fe04 100644
 -    wolfSSL_CTX_load_verify_buffer(ctx, reinterpret_cast<const unsigned char*>(_rootCA),
 -                                   strlen(_rootCA), WOLFSSL_FILETYPE_PEM);
 +  } else {
-+    // RICKYOS_VERIFIED_TLS: trust loading must succeed; never fall back to insecure.
++    // SAMOS_VERIFIED_TLS: trust loading must succeed; never fall back to insecure.
 +    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, nullptr);
 +    if (!_rootCA || wolfSSL_CTX_load_verify_buffer(ctx, reinterpret_cast<const unsigned char*>(_rootCA),
 +                                                 strlen(_rootCA), WOLFSSL_FILETYPE_PEM) != WOLFSSL_SUCCESS) {

@@ -563,7 +563,7 @@ struct FrontlightPanelActivity : Activity {
 template<class T,class... Args> auto makeUniqueNoThrow(Args&&... args) {
   return std::make_unique<T>(std::forward<Args>(args)...);
 }
-struct { bool standbyShortcutEnabled=true; int rickyGestureStatus=1; } SETTINGS;
+struct { bool standbyShortcutEnabled=true; int samGestureStatus=1; } SETTINGS;
 struct ActivityManager {
 ''' + header[state_start:state_end] + r'''
   enum class PendingAction { None,Push,Pop,Replace };
@@ -681,8 +681,8 @@ int main() {
     gesture.mappedInput={.held=true};gesture.resetHomeStandbyInput();
     gesture.tick({.pressed=true,.released=true,.held=true});assert(gesture.standbyCalls==1);
 
-#ifdef RICKYOS_PRODUCT
-    // RickyOS touch screens: the Back swipe turns Home pages and never opens Standby;
+#ifdef SAMOS_LEGACY_PRODUCT
+    // SamOS touch screens: the Back swipe turns Home pages and never opens Standby;
     // the Back key (the ring under the screen) still does.
     ActivityManager swipe(theme);
     swipe.tick({.pressed=true,.released=true,.backGesture=true});assert(swipe.standbyCalls==0);
@@ -739,7 +739,7 @@ int main() {
 }
 '''
         for defines in ((), ('CROSSMUX_UI_PROFILE_HIGH_DPI', 'FREEINK_DEVICE_READPICO=1'),
-                        ('RICKYOS_PRODUCT=1', 'CROSSMUX_UI_PROFILE_HIGH_DPI', 'FREEINK_DEVICE_READPICO=1')):
+                        ('SAMOS_LEGACY_PRODUCT=1', 'CROSSMUX_UI_PROFILE_HIGH_DPI', 'FREEINK_DEVICE_READPICO=1')):
             run_cpp(program, include_dirs=(ROOT / 'src',), defines=defines)
 
     def test_inx_recent_render_and_flow_use_the_safe_content_clip(self):

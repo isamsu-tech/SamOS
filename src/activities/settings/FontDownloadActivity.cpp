@@ -29,7 +29,7 @@
 #include "fontIds.h"
 #include "network/CrossMuxEndpoints.h"
 #include "network/HttpDownloader.h"
-#include "network/RickyFontCatalog.h"
+#include "network/SamFontCatalog.h"
 
 namespace fui = freeink::ui;
 
@@ -365,8 +365,8 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     if (auto* fcm = renderer.getFontCacheManager()) fcm->releaseSdFontCaches();
   }
   if (!HttpDownloader::hasMemoryForTls()) {
-#ifdef RICKYOS_PRODUCT
-    errorMessage_ = tr(STR_RICKY_FONT_NETWORK_MEMORY);
+#ifdef SAMOS_LEGACY_PRODUCT
+    errorMessage_ = tr(STR_SAM_FONT_NETWORK_MEMORY);
 #else
     errorMessage_ = tr(STR_MEMORY_ERROR);
 #endif
@@ -382,12 +382,12 @@ bool FontDownloadActivity::fetchAndParseManifest() {
     return false;
   }
   const char* manifestUrls[3] = {manifestUrl, nullptr, nullptr};
-#ifdef RICKYOS_PRODUCT
-  // RickyOS lists its own catalog; the reader's automatic NotoSansSC install stays on CrossMux.
+#ifdef SAMOS_LEGACY_PRODUCT
+  // SamOS lists its own catalog; the reader's automatic NotoSansSC install stays on CrossMux.
   if (purpose_ != Purpose::ReaderAutoInstall) {
-    static_assert(RickyFontCatalog::MANIFEST_COUNT == 3);
-    for (int attempt = 0; attempt < RickyFontCatalog::MANIFEST_COUNT; ++attempt)
-      manifestUrls[attempt] = RickyFontCatalog::manifestFor(SETTINGS.contentProfile, attempt);
+    static_assert(SamFontCatalog::MANIFEST_COUNT == 3);
+    for (int attempt = 0; attempt < SamFontCatalog::MANIFEST_COUNT; ++attempt)
+      manifestUrls[attempt] = SamFontCatalog::manifestFor(SETTINGS.contentProfile, attempt);
   }
 #endif
   NetworkStartup::logMemory("font manifest request");
@@ -1437,7 +1437,7 @@ void FontDownloadActivity::render(RenderLock&&) {
     } else if (state_ == ERROR) {
       renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight,
                                 (purpose_ != Purpose::ReaderAutoInstall && operation_ == DownloadOperation::None
-                                     ? tr(STR_RICKY_FONT_CATALOG_FAILED)
+                                     ? tr(STR_SAM_FONT_CATALOG_FAILED)
                                      : tr(STR_FONT_INSTALL_FAILED)),
                                 true, EpdFontFamily::BOLD);
       if (!errorMessage_.empty()) {
@@ -1532,7 +1532,7 @@ void FontDownloadActivity::render(RenderLock&&) {
   } else if (state_ == ERROR) {
     renderer.drawCenteredText(UI_10_FONT_ID, centerY - lineHeight,
                               (purpose_ != Purpose::ReaderAutoInstall && operation_ == DownloadOperation::None
-                                   ? tr(STR_RICKY_FONT_CATALOG_FAILED)
+                                   ? tr(STR_SAM_FONT_CATALOG_FAILED)
                                    : tr(STR_FONT_INSTALL_FAILED)),
                               true, EpdFontFamily::BOLD);
     const char* detail = purpose_ == Purpose::ReaderAutoInstall ? automaticErrorText() : errorMessage_.c_str();

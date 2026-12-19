@@ -16,8 +16,8 @@
 #include "ReadingStatsStore.h"
 #include "components/SubpageLayout.h"
 #include "components/UITheme.h"
-#ifdef RICKYOS_PRODUCT
-#include "components/RickyHomeLayout.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/SamHomeLayout.h"
 #endif
 #ifdef SAMOS_PRODUCT
 #include <HalClock.h>
@@ -31,9 +31,9 @@
 #include "activities/settings/BluetoothSettingsActivity.h"
 #include "activities/apps/xiaozhi/XiaozhiActivity.h"
 #include "activities/settings/SamAlarmActivity.h"
-#include "components/RickyClockDigits.h"
+#include "components/SamClockDigits.h"
 #include "activities/home/SamDailyVocab.h"
-#include "components/RickyProfile.h"
+#include "components/SamProfile.h"
 #include "components/StatusBarSpec.h"
 #include "sam/SamAudio.h"
 #include "sam/SamLunar.h"
@@ -53,8 +53,8 @@ constexpr int kProgressHeight = 6;
 const char* titleOf(const RecentBook& book) { return book.title.empty() ? book.path.c_str() : book.title.c_str(); }
 
 bool drawRecentCover(const GfxRenderer& renderer, const Bitmap& bitmap, const Rect& bounds) {
-#ifdef RICKYOS_PRODUCT
-  const auto fit = RickyHomeLayout::fitBitmap(bitmap.getWidth(), bitmap.getHeight(), bounds.width, bounds.height);
+#ifdef SAMOS_LEGACY_PRODUCT
+  const auto fit = SamHomeLayout::fitBitmap(bitmap.getWidth(), bitmap.getHeight(), bounds.width, bounds.height);
   if (fit.width <= 0 || fit.height <= 0) return false;
   return renderer.drawBitmap(bitmap, bounds.x + (bounds.width - fit.width) / 2,
                              bounds.y + (bounds.height - fit.height) / 2, fit.width, fit.height);
@@ -190,22 +190,22 @@ void InxRecentActivity::onEnter() {
   thumbnailHeight = 0;
   targetCoverStates.fill(CoverCacheState::Unchecked);
   fallbackCoverStates.fill(CoverCacheState::Unchecked);
-#if defined(RICKYOS_PRODUCT) && !defined(SAMOS_PRODUCT)
+#if defined(SAMOS_LEGACY_PRODUCT) && !defined(SAMOS_PRODUCT)
   if (layout() == InxRecentLayout::Flow) {
     // One optional host per live home; interaction tables/props cannot live on
     // the render stack. Borrow recents and the existing bounded cover cache.
-    rickyHome = makeUniqueNoThrow<RickyHomeUi>(renderer);
-    if (rickyHome) {
-      rickyHome->begin(
+    samHome = makeUniqueNoThrow<SamHomeUi>(renderer);
+    if (samHome) {
+      samHome->begin(
           *books,
           [](void* owner, int index, const Rect& bounds) {
             auto& activity = *static_cast<InxRecentActivity*>(owner);
-            activity.setThumbnailHeight(activity.rickyHome->coverHeight());
+            activity.setThumbnailHeight(activity.samHome->coverHeight());
             return activity.drawBookCover(index, bounds);  // The product host owns the title-only fallback.
           },
           this);
     } else {
-      LOG_ERR("RICKY", "OOM: home host; retaining original home layout");
+      LOG_ERR("SAM", "OOM: home host; retaining original home layout");
     }
   }
 #endif
@@ -231,9 +231,9 @@ void InxRecentActivity::onExit() {
     samVocab.clearDirty();
   }
 #endif
-#ifdef RICKYOS_PRODUCT
-  if (rickyHome) rickyHome->closeRouting();
-  rickyHome.reset();
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (samHome) samHome->closeRouting();
+  samHome.reset();
 #endif
   books = nullptr;
   bookStats.fill(nullptr);
@@ -648,12 +648,12 @@ void InxRecentActivity::drawSamClock(const SamLayout& layout) {
              static_cast<unsigned>(local.tm_mday), I18N.get(weekdays[std::clamp(local.tm_wday, 0, 6)]));
     samRenderedMinute = local.tm_hour * 60 + local.tm_min;
   } else {
-    snprintf(date, sizeof(date), "%s", tr(STR_RICKY_DATE_UNSET));
+    snprintf(date, sizeof(date), "%s", tr(STR_SAM_DATE_UNSET));
     samRenderedMinute = -1;
   }
   constexpr int kClockScale = 50;  // cap height 56, "18:22" about 198 px wide
-  RickyClockDigits::drawBw(renderer, r.x, r.y + 4, clock, kClockScale);
-  const int dateY = r.y + 4 + RickyClockDigits::capHeightBw(kClockScale) + 8;
+  SamClockDigits::drawBw(renderer, r.x, r.y + 4, clock, kClockScale);
+  const int dateY = r.y + 4 + SamClockDigits::capHeightBw(kClockScale) + 8;
   renderer.drawText(UI_12_FONT_ID, r.x + 2, dateY, date, true, EpdFontFamily::BOLD);
   // Lunar date beside the Gregorian date. The alarm time moved to
   // the status band centre (v3.1) and no longer follows the lunar
@@ -743,8 +743,8 @@ void InxRecentActivity::drawSamTile(const SamLayout& layout, const int index, co
 void InxRecentActivity::drawSamNickname(const SamLayout& layout) {
   const Rect& r = layout.nickname;
   renderer.fillRect(r.x, r.y, r.width, r.height, false);
-  const bool nicknameSet = SETTINGS.rickyNickname[0] != '\0';
-  const char* name = nicknameSet ? RickyProfile::nickname() : tr(STR_SAM_NICKNAME_UNSET);
+  const bool nicknameSet = SETTINGS.samNickname[0] != '\0';
+  const char* name = nicknameSet ? SamProfile::nickname() : tr(STR_SAM_NICKNAME_UNSET);
   // Nickname centred in the blank box right of the lunar date. Drawn
   // with the 16pt SamOS CJK face (v2.4): NOTOSANS_18 under the INX theme
   // swaps its data to the 12pt CJK subset, so Chinese nicknames never
@@ -753,7 +753,7 @@ void InxRecentActivity::drawSamNickname(const SamLayout& layout) {
   // each — while its right edge stays at the old 58% mark and always
   // keeps 12px clear of the right-aligned home phrase, so a long
   // nickname truncates inside the box and never squeezes the phrase.
-  const char* phrase = RickyProfile::homePhrase();
+  const char* phrase = SamProfile::homePhrase();
   const std::string shownPhrase = renderer.truncatedText(UI_10_FONT_ID, phrase, r.width * 42 / 100);
   const int pw = renderer.getTextWidth(UI_10_FONT_ID, shownPhrase.c_str());
   constexpr int kNicknameBoxW = 148;
@@ -1403,15 +1403,15 @@ void InxRecentActivity::loop() {
   samHomeLoop();
   return;
 #endif
-#ifdef RICKYOS_PRODUCT
-  if (rickyHome) {
-    const int action = rickyHome->selectedAction(mappedInput);
-    if (action == RickyHomeUi::LIBRARY) {
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (samHome) {
+    const int action = samHome->selectedAction(mappedInput);
+    if (action == SamHomeUi::LIBRARY) {
       activityManager.goToLibrary();
       return;
     }
-    if (action == RickyHomeUi::STATISTICS) {
-      activityManager.goToRickyReadingStats();
+    if (action == SamHomeUi::STATISTICS) {
+      activityManager.goToSamReadingStats();
       return;
     }
     if (books && action >= 0 && action < static_cast<int>(books->size())) {
@@ -1430,8 +1430,8 @@ void InxRecentActivity::loop() {
 
   int x = 0;
   int y = 0;
-#ifdef RICKYOS_PRODUCT
-  if (rickyHome) {
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (samHome) {
     // Already routed above, including the profile on an empty home.
   } else
 #endif
@@ -1456,13 +1456,13 @@ void InxRecentActivity::loop() {
 
   const int count = static_cast<int>(books->size());
   const auto swipe = mappedInput.wasSwipe();
-#ifdef RICKYOS_PRODUCT
-  if (rickyHome && swipe != MappedInputManager::SwipeDir::None) {
-    // A page holds RickyHomeLayout::PAGE_BOOKS books; moving the selection by one book
+#ifdef SAMOS_LEGACY_PRODUCT
+  if (samHome && swipe != MappedInputManager::SwipeDir::None) {
+    // A page holds SamHomeLayout::PAGE_BOOKS books; moving the selection by one book
     // changed the page only every third swipe, so most swipes did nothing visible.
-    const int page = RickyHomeLayout::PAGE_BOOKS;
+    const int page = SamHomeLayout::PAGE_BOOKS;
     const int pages = (count + page - 1) / page;
-    const int current = RickyHomeLayout::pageStart(selected) / page;
+    const int current = SamHomeLayout::pageStart(selected) / page;
     const bool forward = swipe == MappedInputManager::SwipeDir::Left || swipe == MappedInputManager::SwipeDir::Up;
     selected = ((current + (forward ? 1 : pages - 1)) % pages) * page;
     requestUpdate();
@@ -1639,13 +1639,13 @@ void InxRecentActivity::render(RenderLock&&) {
 
   if (content.width > 0 && content.height > 0) {
     const GfxRenderer::ClipScope clip(renderer, content.x, content.y, content.width, content.height);
-#ifdef RICKYOS_PRODUCT
-    if (rickyHome) {
-      const int start = RickyHomeLayout::pageStart(selected);
+#ifdef SAMOS_LEGACY_PRODUCT
+    if (samHome) {
+      const int start = SamHomeLayout::pageStart(selected);
       const int inset = UiHighDpiProfile::contentPadding;
       const Rect bounds{content.x + inset, content.y, std::max(1, content.width - inset * 2), content.height};
-      rickyHome->configure(bounds, selected, showMainTabContentSelection(), progressOf(statsAt(start)));
-      rickyHome->renderUi();
+      samHome->configure(bounds, selected, showMainTabContentSelection(), progressOf(statsAt(start)));
+      samHome->renderUi();
     } else
 #endif
         if (!books || books->empty()) {
@@ -1653,13 +1653,13 @@ void InxRecentActivity::render(RenderLock&&) {
     } else {
       switch (layout()) {
         case InxRecentLayout::Flow:
-#ifdef RICKYOS_PRODUCT
-          if (rickyHome) {
-            const int start = RickyHomeLayout::pageStart(selected);
+#ifdef SAMOS_LEGACY_PRODUCT
+          if (samHome) {
+            const int start = SamHomeLayout::pageStart(selected);
             const int inset = UiHighDpiProfile::contentPadding;
             const Rect bounds{content.x + inset, content.y, std::max(1, content.width - inset * 2), content.height};
-            rickyHome->configure(bounds, selected, showMainTabContentSelection(), progressOf(statsAt(start)));
-            rickyHome->renderUi();
+            samHome->configure(bounds, selected, showMainTabContentSelection(), progressOf(statsAt(start)));
+            samHome->renderUi();
           } else
 #endif
             drawFlow(content);

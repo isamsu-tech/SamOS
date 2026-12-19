@@ -17,9 +17,9 @@
 #include "SdCardFontSystem.h"
 #include "components/HeaderBackTapTarget.h"
 #include "components/StatusBarSpec.h"
-#ifdef RICKYOS_PRODUCT
-#include "components/RickyBrandMark.h"
-#include "components/RickyPowerLayout.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/SamBrandMark.h"
+#include "components/SamPowerLayout.h"
 #ifdef SAMOS_PRODUCT
 #include "components/SamDefaultImage.h"
 #endif
@@ -36,8 +36,8 @@
 #include "components/icons/listIcons.h"
 #ifdef CROSSMUX_UI_PROFILE_HIGH_DPI
 #include "components/icons/uiChromeIcons.h"
-#ifdef RICKYOS_PRODUCT
-#include "components/icons/rickyBatteryIcons.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "components/icons/samBatteryIcons.h"
 #endif
 #endif
 #include "fontIds.h"
@@ -52,8 +52,8 @@ void BaseTheme::drawSplash(const GfxRenderer& renderer, const char* status, cons
   const int pageWidth = renderer.getScreenWidth();
   const int pageHeight = renderer.getScreenHeight();
   renderer.clearScreen();
-#if defined(RICKYOS_PRODUCT) && !defined(SAMOS_PRODUCT)
-  drawRickyPowerScreen(renderer, false, false, version);
+#if defined(SAMOS_LEGACY_PRODUCT) && !defined(SAMOS_PRODUCT)
+  drawSamPowerScreen(renderer, false, false, version);
   return;
 #endif
   if (UiHighDpiProfile::enabled) {
@@ -82,12 +82,12 @@ void BaseTheme::drawSplash(const GfxRenderer& renderer, const char* status, cons
   if (version) renderer.drawCenteredText(SMALL_FONT_ID, pageHeight - 30, version);
 }
 
-#ifdef RICKYOS_PRODUCT
-void BaseTheme::drawRickyPowerScreen(const GfxRenderer& renderer, const bool sleeping, const bool transition,
+#ifdef SAMOS_LEGACY_PRODUCT
+void BaseTheme::drawSamPowerScreen(const GfxRenderer& renderer, const bool sleeping, const bool transition,
                                      const char* version, const uint8_t reveal) {
   renderer.clearScreen();
 #ifdef SAMOS_PRODUCT
-  // SamOS default shutdown picture replaces the RickyOS brand mark.
+  // SamOS default shutdown picture replaces the SamOS brand mark.
   (void)sleeping;
   (void)transition;
   (void)version;
@@ -97,31 +97,31 @@ void BaseTheme::drawRickyPowerScreen(const GfxRenderer& renderer, const bool sle
 #endif
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer);
   const GfxRenderer::ClipScope clip(renderer, safe.x, safe.y, safe.width, safe.height);
-  const auto layout = RickyPowerLayout::fit(safe, renderer.getLineHeight(UI_10_FONT_ID), UiHighDpiProfile::controlGap);
+  const auto layout = SamPowerLayout::fit(safe, renderer.getLineHeight(UI_10_FONT_ID), UiHighDpiProfile::controlGap);
   (void)version;
   (void)reveal;
   constexpr uint8_t phase = 3;
-  RickyBrandMark::draw(renderer, layout.mark, phase);
+  SamBrandMark::draw(renderer, layout.mark, phase);
   // A powered-down display must not imply that a clock keeps updating.
   if (sleeping && layout.mark.y - safe.y > renderer.getLineHeight(UI_10_FONT_ID) * 3) {
     Rect eyebrow{safe.x, safe.y + (layout.mark.y - safe.y) / 3, safe.width, renderer.getLineHeight(UI_10_FONT_ID)};
-    UITheme::drawCenteredWrappedText(renderer, eyebrow, UI_10_FONT_ID, tr(STR_RICKY_REST), 1);
+    UITheme::drawCenteredWrappedText(renderer, eyebrow, UI_10_FONT_ID, tr(STR_SAM_REST), 1);
     const int inset = std::max(12, safe.width / 12);
     const int lineY = eyebrow.y + eyebrow.height + UiHighDpiProfile::controlGap;
     renderer.drawLine(safe.x + inset, lineY, safe.x + safe.width - inset - 1, lineY, 1, true);
   }
-  const char* message = sleeping && transition ? tr(STR_ENTERING_SLEEP) : tr(STR_RICKY_BRAND_TAGLINE);
+  const char* message = sleeping && transition ? tr(STR_ENTERING_SLEEP) : tr(STR_SAM_BRAND_TAGLINE);
   UITheme::drawCenteredWrappedText(renderer, layout.message, UI_10_FONT_ID, message, 2);
   if (!sleeping) return;  // No version or empty footer decoration on boot.
   const int separatorWidth = std::min(safe.width / 4, 120);
   const int separatorY = layout.footer.y - std::max(6, UiHighDpiProfile::controlGap);
   renderer.drawLine(safe.x + (safe.width - separatorWidth) / 2, separatorY, safe.x + (safe.width + separatorWidth) / 2,
                     separatorY, 1, true);
-  UITheme::drawCenteredWrappedText(renderer, layout.footer, UI_10_FONT_ID, tr(STR_RICKY_POWER_WAKE_HINT), 2);
+  UITheme::drawCenteredWrappedText(renderer, layout.footer, UI_10_FONT_ID, tr(STR_SAM_POWER_WAKE_HINT), 2);
 }
 
-Rect BaseTheme::drawRickyStandbyIndicator(const GfxRenderer& renderer, const bool poweredOff) {
-  const char* label = poweredOff ? tr(STR_RICKY_POWERED_OFF) : tr(STR_RICKY_STANDBY);
+Rect BaseTheme::drawSamStandbyIndicator(const GfxRenderer& renderer, const bool poweredOff) {
+  const char* label = poweredOff ? tr(STR_SAM_POWERED_OFF) : tr(STR_SAM_STANDBY);
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer);
   const int padding = std::max(3, UiHighDpiProfile::controlGap / 2);
   // Cover the footer's progress slot too, rather than leaving half a page number beside the badge.
@@ -311,8 +311,8 @@ BaseTheme::ReaderStatusInk BaseTheme::readerStatusInk(const GfxRenderer& rendere
 void BaseTheme::drawBatteryOutline(const GfxRenderer& renderer, int x, int y, int battWidth, int rectHeight) {
 #ifdef CROSSMUX_UI_PROFILE_HIGH_DPI
   if (battWidth == UiHighDpiProfile::batteryWidth && rectHeight == UiHighDpiProfile::batteryHeight) {
-#ifdef RICKYOS_PRODUCT
-    drawTransparentBitmap(renderer, ricky_battery_body_32x20, x, y, true);
+#ifdef SAMOS_LEGACY_PRODUCT
+    drawTransparentBitmap(renderer, sam_battery_body_32x20, x, y, true);
 #else
     drawTransparentBitmap(renderer, icon_battery_32x20, x, y, true);
 #endif
@@ -362,16 +362,16 @@ void BaseTheme::fillBatteryIcon(const GfxRenderer& renderer, Rect rect, uint16_t
                                                              : gpio.isUsbConnected();
 #ifdef CROSSMUX_UI_PROFILE_HIGH_DPI
   if (rect.width == UiHighDpiProfile::batteryWidth && rect.height == UiHighDpiProfile::batteryHeight) {
-#ifdef RICKYOS_PRODUCT
-    // The bar sits inside the body with a white gap all round (rickyBatteryIcons.h);
+#ifdef SAMOS_LEGACY_PRODUCT
+    // The bar sits inside the body with a white gap all round (samBatteryIcons.h);
     // any charge left shows at least a sliver.
     constexpr int barWidth = 20;
     const int level = std::min<int>(percentage, 100);
     const int filledWidth = level <= 0 ? 0 : std::max(2, (level * barWidth + 50) / 100);
     if (filledWidth > 0) renderer.fillRect(rect.x + 4, rect.y + 5, filledWidth, 10);
     if (charging) {
-      drawTransparentBitmap(renderer, ricky_battery_bolt_halo_32x20, rect.x, rect.y, false);
-      drawTransparentBitmap(renderer, ricky_battery_bolt_32x20, rect.x, rect.y, true);
+      drawTransparentBitmap(renderer, sam_battery_bolt_halo_32x20, rect.x, rect.y, false);
+      drawTransparentBitmap(renderer, sam_battery_bolt_32x20, rect.x, rect.y, true);
     }
 #else
     constexpr int cavityWidth = 17;

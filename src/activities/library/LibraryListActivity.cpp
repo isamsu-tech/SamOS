@@ -29,16 +29,16 @@
 #include "components/icons/search32.h"
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <Bitmap.h>
 #include <FsHelpers.h>
 
 #include "ReadingStatsStore.h"
-#include "components/RickyPageUi.h"
+#include "components/SamPageUi.h"
 #include "components/controls/button.h"
 #include "util/BookCoverLoader.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/home/SamStorageActivity.h"
 #endif
 #endif
 
@@ -115,13 +115,13 @@ void LibraryListActivity::onEnter() {
   RenderLock lock(*this);
   UiTabListActivity::onEnter();
   app.on(ACTION_SEARCH, &LibraryListActivity::searchActionTrampoline, this);
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   // The product reaches rebuild through More. Keep its six-handler budget:
   // row, sort tab, search, back, reading filter and shelf options.
   app.on(ACTION_REBUILD, &LibraryListActivity::rebuildActionTrampoline, this);
 #endif
   app.on(ACTION_BACK, &LibraryListActivity::backActionTrampoline, this);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   app.on(
       ACTION_READING_FILTER,
       [](const fui::ActionEvent& event, void* user) {
@@ -160,13 +160,13 @@ void LibraryListActivity::onEnter() {
           self.requestUpdate();
           return;
         }
-        static constexpr StrId options[] = {StrId::STR_RICKY_SORT_RECENT_DESC, StrId::STR_RICKY_SORT_RECENT_ASC,
-                                            StrId::STR_RICKY_SORT_TITLE_ASC,   StrId::STR_RICKY_SORT_TITLE_DESC,
-                                            StrId::STR_RICKY_SORT_AUTHOR_ASC,  StrId::STR_RICKY_SORT_AUTHOR_DESC,
+        static constexpr StrId options[] = {StrId::STR_SAM_SORT_RECENT_DESC, StrId::STR_SAM_SORT_RECENT_ASC,
+                                            StrId::STR_SAM_SORT_TITLE_ASC,   StrId::STR_SAM_SORT_TITLE_DESC,
+                                            StrId::STR_SAM_SORT_AUTHOR_ASC,  StrId::STR_SAM_SORT_AUTHOR_DESC,
                                             StrId::STR_LIBRARY_REBUILD};
         const int selected =
             self.activeTabIndex * 2 + (isDescending(self.sortOrder) == (self.activeTabIndex == RECENT_TAB) ? 0 : 1);
-        self.optionPopup.show(StrId::STR_RICKY_LIBRARY_TOOLS, options, std::size(options), selected,
+        self.optionPopup.show(StrId::STR_SAM_LIBRARY_TOOLS, options, std::size(options), selected,
                               [&self](int choice) {
                                 if (choice == 6) {
                                   self.promptRebuildIndex();
@@ -292,7 +292,7 @@ int LibraryListActivity::selectedEntry() const {
 // list the reader narrowed down on purpose, and the ascending toggle asks for
 // oldest-first, which pinned fresh reads would contradict.
 int LibraryListActivity::pinnedCount() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (readingFilter != 0) return 0;
 #endif
   if (activeTabIndex != RECENT_TAB || !query.empty() || !isDescending(sortOrder)) return 0;
@@ -300,7 +300,7 @@ int LibraryListActivity::pinnedCount() const {
 }
 
 void LibraryListActivity::resolvePinned() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;
 #endif
   const auto& books = RECENT_BOOKS.getBooks();
@@ -487,7 +487,7 @@ void LibraryListActivity::promptRebuildIndex() {
 void LibraryListActivity::resetAfterRebuild() {
   booksFolderMissing = !booksFolderExists();
   // Sort positions, group starts, and pinned rows all point into the old order.
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;  // materialized shelf window also describes the old index
 #endif
   applyFilter();
@@ -570,8 +570,8 @@ void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const 
         LOG_DBG("LIB", "deleting %s", path.c_str());
         clearBookCache(path);
         if (!Storage.remove(path.c_str())) LOG_ERR("LIB", "cannot delete %s", path.c_str());
-#ifdef RICKYOS_PRODUCT
-        RickyStorageActivity::invalidateScan();
+#ifdef SAMOS_LEGACY_PRODUCT
+        SamStorageActivity::invalidateScan();
 #endif
         if (RECENT_BOOKS.removeByPath(path)) RECENT_BOOKS.saveToFile();
         GUI.drawPopup(renderer, tr(STR_LIBRARY_REBUILDING));
@@ -612,7 +612,7 @@ void LibraryListActivity::enterMultiSelect(const int entry) {
     multiPaths.clear();
     multiPaths.push_back(std::move(path));
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;  // cover labels gain their checkbox prefix
 #endif
   app.clearTapFlash();
@@ -625,7 +625,7 @@ void LibraryListActivity::exitMultiSelect() {
     multiSelect = false;
     multiPaths.clear();
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;
 #endif
   app.clearTapFlash();
@@ -654,7 +654,7 @@ void LibraryListActivity::toggleMultiChecked(const int entry) {
     showNoticeText(tr(STR_SELECT), body);
     return;
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;
 #endif
   app.clearTapFlash();
@@ -709,7 +709,7 @@ void LibraryListActivity::executeMultiAction(const int action) {
         snprintf(body, sizeof(body), tr(STR_SAM_MULTI_SELECTED), static_cast<unsigned>(multiPaths.size()));
         showNoticeText(tr(STR_SAM_MULTI_SELECT_ALL), body);
       }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       shelfStart = -1;
 #endif
       requestUpdate();
@@ -853,8 +853,8 @@ void LibraryListActivity::finishDelete(const bool cancelled) {
   const int done = deleteDoneCount;
   const int failed = deleteFailedCount;
   deleteQueue.clear();
-#ifdef RICKYOS_PRODUCT
-  RickyStorageActivity::invalidateScan();
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamStorageActivity::invalidateScan();
 #endif
   {
     RenderLock lock(*this);
@@ -911,7 +911,7 @@ void LibraryListActivity::drawDeleteScreen(UiScreen& screen) {
 }
 
 void LibraryListActivity::openSearch() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // No Chinese input method yet, so a search keyboard could not type most titles:
   // every way into Search (the Previous key on the tab strip included) stays shut.
   return;
@@ -986,7 +986,7 @@ fui::TabIndicator LibraryListActivity::tabIndicator(const int index) const {
 }
 
 int LibraryListActivity::bookRowCount() const {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (readingFilter != 0) return filteredCount;
 #endif
   if (!query.empty()) return static_cast<int>(filteredCount);
@@ -1004,7 +1004,7 @@ int LibraryListActivity::listCount() const { return groupsCollapsed ? static_cas
 // not reach this; the rest walk past the pinned books' own sort rows.
 int LibraryListActivity::rowFor(const int entry) const {
   if (!query.empty()
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       || readingFilter != 0
 #endif
   ) {
@@ -1021,8 +1021,8 @@ int LibraryListActivity::rowFor(const int entry) const {
 }
 
 bool LibraryListActivity::groupable() const {
-#ifdef RICKYOS_PRODUCT
-  return false;  // RickyOS shelves navigate into books, never fold/unfold groups.
+#ifdef SAMOS_LEGACY_PRODUCT
+  return false;  // SamOS shelves navigate into books, never fold/unfold groups.
 #else
   return !degraded && !isRecentSort(sortOrder) && bookRowCount() > 0;
 #endif
@@ -1114,7 +1114,7 @@ void LibraryListActivity::restoreExpandedList() {
 // array is allocated once with the exact upper bound and fails back to an
 // explicit message rather than letting vector growth abort the firmware.
 void LibraryListActivity::applyFilter() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   shelfStart = -1;
 #endif
   groupsCollapsed = false;
@@ -1126,7 +1126,7 @@ void LibraryListActivity::applyFilter() {
   // reader can see what narrowed the list without reopening the keyboard.
   headerSearchTitle = query.empty() ? std::string() : "“" + query + "”";
   if (query.empty()
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       && readingFilter == 0
 #endif
   )
@@ -1149,7 +1149,7 @@ void LibraryListActivity::applyFilter() {
     const uint16_t ordinal = index.ordinalForRow(sortOrder, static_cast<uint16_t>(row));
     library::ClixRecord record{};
     if (ordinal == 0xFFFF || !index.readRecord(ordinal, record)) continue;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     if (readingFilter != 0) {
       std::string path;
       if (!index.readPath(record, path)) continue;
@@ -1278,7 +1278,7 @@ bool LibraryListActivity::handleCustomInput() {
   return false;
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // The shelf pages four books at a time. The generic list scrolls by the rows the last
 // page drew, which on a last page holding one book is one row; the shelf start rounds
 // up to its page, so swiping back from there never left the last page. Scrolling stays
@@ -1461,7 +1461,7 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
     }
 
     item.label = title.c_str();
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     // Trailing format/progress, same data the cover shelf prints under each
     // cover, so list mode loses no information.
     std::string& value = winValues[static_cast<size_t>(rows)];
@@ -1477,10 +1477,10 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
         char buf[56];
         const auto* stats = READING_STATS.findMatchingBookForPath(path);
         if (stats)
-          snprintf(buf, sizeof(buf), tr(STR_RICKY_BOOK_PROGRESS), format,
+          snprintf(buf, sizeof(buf), tr(STR_SAM_BOOK_PROGRESS), format,
                    static_cast<unsigned>(stats->lastProgressPercent));
         else
-          snprintf(buf, sizeof(buf), tr(STR_RICKY_BOOK_UNREAD), format);
+          snprintf(buf, sizeof(buf), tr(STR_SAM_BOOK_UNREAD), format);
         value = buf;
         item.value = value.c_str();
       }
@@ -1578,8 +1578,8 @@ void LibraryListActivity::buildScreen(UiScreen& screen) {
     drawDeleteScreen(screen);
     return;
   }
-#ifdef RICKYOS_PRODUCT
-  buildRickyShelf(screen);
+#ifdef SAMOS_LEGACY_PRODUCT
+  buildSamShelf(screen);
   return;
 #endif
   const auto& metrics = UITheme::getInstance().getMetrics();
@@ -1615,8 +1615,8 @@ bool LibraryListActivity::entryPath(int entry, std::string& path) {
   return ordinal != 0xFFFF && index.readRecord(ordinal, record) && index.readPath(record, path);
 }
 
-#ifdef RICKYOS_PRODUCT
-void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
+#ifdef SAMOS_LEGACY_PRODUCT
+void LibraryListActivity::buildSamShelf(UiScreen& screen) {
   const auto& theme = screen.theme();
   const auto& metrics = UITheme::getInstance().getMetrics();
   drawPageHeader(Rect{0, metrics.topPadding, renderer.getScreenWidth(), metrics.headerHeight}, tr(STR_LIBRARY));
@@ -1629,7 +1629,7 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
   const int gap = std::max<int>(6, theme.spaceSm);
   const int labelHeight = screen.target().lineHeight(theme.smallText.font);
   const int count = bookRowCount();
-  RickyPageUi::Bold bold(renderer, 1);
+  SamPageUi::Bold bold(renderer, 1);
   auto titleRect = screen.takeTop(screen.target().lineHeight(theme.titleText.font), gap);
   auto countRect = titleRect;
   countRect.width = titleRect.width / 3;
@@ -1639,11 +1639,11 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
   pageTitle.bold = true;
   {
     // Title-size strokes need two pixels of synthetic weight to read as bold.
-    RickyPageUi::Bold heading(renderer, 2);
+    SamPageUi::Bold heading(renderer, 2);
     screen.target().text(titleRect, headerTitle(), pageTitle);
   }
   char position[48];
-  snprintf(position, sizeof(position), tr(STR_RICKY_LIBRARY_COUNT), static_cast<unsigned>(count));
+  snprintf(position, sizeof(position), tr(STR_SAM_LIBRARY_COUNT), static_cast<unsigned>(count));
   auto countStyle = theme.smallText;
   countStyle.align = fui::TextAlign::Right;
   screen.target().text(countRect, position, countStyle);
@@ -1707,8 +1707,8 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
     screen.target().text(toggleRect, I18N.get(listMode ? StrId::STR_LAYOUT_ICONS : StrId::STR_LAYOUT_LIST), toggleStyle);
   }
   screen.frame().hit(toggleRect, ACTION_SHELF_OPTIONS, 1, fui::InputTouch);
-  const StrId filterLabels[] = {StrId::STR_RICKY_BOOKS_ALL, StrId::STR_RICKY_BOOKS_READING,
-                                StrId::STR_RICKY_BOOKS_UNREAD};
+  const StrId filterLabels[] = {StrId::STR_SAM_BOOKS_ALL, StrId::STR_SAM_BOOKS_READING,
+                                StrId::STR_SAM_BOOKS_UNREAD};
   int widestLabel = 0;
   for (auto id : filterLabels)
     widestLabel = std::max(
@@ -1769,7 +1769,7 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
                         : std::min((count - 1) / SHELF_CAPACITY * SHELF_CAPACITY,
                                    (paging.topIndex + SHELF_CAPACITY - 1) / SHELF_CAPACITY * SHELF_CAPACITY);
   const int visible = std::min(SHELF_CAPACITY, count - start);
-  LOG_DBG("RICKY", "shelf bounds=%d,%d,%d,%d body=%d,%d,%d,%d start=%d count=%d visible=%d cover=%d", bounds.x,
+  LOG_DBG("SAM", "shelf bounds=%d,%d,%d,%d body=%d,%d,%d,%d start=%d count=%d visible=%d cover=%d", bounds.x,
           bounds.y, bounds.width, bounds.height, body.x, body.y, body.width, body.height, start, count, visible,
           coverHeight);
   if (start != shelfStart || coverHeight != shelfHeight) {
@@ -1777,7 +1777,7 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
     // Materialize only four bounded index records; no vector of every book/cover.
     for (int i = 0; i < visible; ++i) {
       rowTextFor(start + i, shelfTitles[i], shelfAuthors[i]);
-      RickyPageUi::stripBookExtension(shelfTitles[i]);
+      SamPageUi::stripBookExtension(shelfTitles[i]);
       if (multiSelect) {
         std::string path;
         const bool checked = entryPath(start + i, path) && isMultiChecked(path);
@@ -1792,10 +1792,10 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
                                                                    : "";
       const auto* stats = READING_STATS.findMatchingBookForPath(path);
       if (stats)
-        snprintf(shelfDetails[i].data(), shelfDetails[i].size(), tr(STR_RICKY_BOOK_PROGRESS), format,
+        snprintf(shelfDetails[i].data(), shelfDetails[i].size(), tr(STR_SAM_BOOK_PROGRESS), format,
                  static_cast<unsigned>(stats->lastProgressPercent));
       else
-        snprintf(shelfDetails[i].data(), shelfDetails[i].size(), tr(STR_RICKY_BOOK_UNREAD), format);
+        snprintf(shelfDetails[i].data(), shelfDetails[i].size(), tr(STR_SAM_BOOK_UNREAD), format);
       shelfCovers[i].clear();
     }
     index.close();
@@ -1848,7 +1848,7 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
       }
     }
     // The label under the cover already names the format.
-    RickyPageUi::generatedCover(target, rect, item.title, self.shelfAuthors[slot].c_str(), nullptr,
+    SamPageUi::generatedCover(target, rect, item.title, self.shelfAuthors[slot].c_str(), nullptr,
                                 self.shelfGrid.titleText);
     return true;
   };
@@ -1865,7 +1865,7 @@ void LibraryListActivity::buildRickyShelf(UiScreen& screen) {
   }
   n.drawnCount = count;
   n.onListRendered(start, visible, paging.selectedIndex >= start && paging.selectedIndex < start + visible);
-  snprintf(position, sizeof(position), tr(STR_RICKY_LIBRARY_PAGE), static_cast<unsigned>(start / SHELF_CAPACITY + 1),
+  snprintf(position, sizeof(position), tr(STR_SAM_LIBRARY_PAGE), static_cast<unsigned>(start / SHELF_CAPACITY + 1),
            static_cast<unsigned>((count + SHELF_CAPACITY - 1) / SHELF_CAPACITY), static_cast<unsigned>(count));
   auto style = theme.smallText;
   style.align = fui::TextAlign::Right;
@@ -1926,7 +1926,7 @@ void LibraryListActivity::render(RenderLock&& lock) {
 }
 
 void LibraryListActivity::drawFooter() {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   const auto productLabels =
       mainTabButtonLabels(tr(STR_BACK), multiSelect ? tr(STR_SELECT) : tr(STR_OPEN), listCount() > 1);
   GUI.drawButtonHints(renderer, productLabels.btn1, productLabels.btn2, productLabels.btn3, productLabels.btn4);
@@ -1938,7 +1938,7 @@ void LibraryListActivity::drawFooter() {
   const bool backGoesHome = tabsFocused() && !groupsCollapsed && query.empty();
   const char* backLabel = backGoesHome ? tr(STR_HOME) : tr(STR_BACK);
   const char* confirmLabel = groupsCollapsed ? tr(STR_SELECT) : tr(STR_OPEN);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   constexpr bool canSearch = false;  // see openSearch()
 #else
   const bool canSearch = tabsFocused() && !degraded;
