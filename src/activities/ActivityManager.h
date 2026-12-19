@@ -1,0 +1,257 @@
+#pragma once
+
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#include <freertos/task.h>
+
+#include <atomic>
+#include <cassert>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "GfxRenderer.h"
+#include "Logging.h"
+#include "MappedInputManager.h"
+#include "Memory.h"
+#include "activities/MainTab.h"
+#include "util/ScreenshotInfo.h"
+
+class Activity;    // forward declaration
+class RenderLock;  // forward declaration
+
+enum class HomeMenuItem { NONE, FILE_BROWSER, RECENTS, LIBRARY, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU, APPS };
+
+/**
+ * ActivityManager
+ *
+ * This mirrors the same concept of Activity in Android, where an activity represents a single screen of the UI. The
+ * manager is responsible for launching activities, and ensuring that only one activity is active at a time.
+ *
+ * It also provides a stack mechanism to allow activities to launch sub-activities and get back the results when the
+ * sub-activity is done. For example, the WebServer activity can launch a WifiSelect activity to let the user choose a
+ * wifi network, and get back the selected network when the user is done.
+ *
+ * Main differences from Android's ActivityManager:
+ * - No onPause/onResume, since we don't have a concept of background activities
+ * - onActivityResult is implemented via a callback instead of a separate method, for simplicity
+ */
+class ActivityManager {
+  friend class RenderLock;
+
+ protected:
+  GfxRenderer& renderer;
+  MappedInputManager& mappedInput;
+  std::vector<std::unique_ptr<Activity>> stackActivities;
+  std::unique_ptr<Activity> currentActivity;
+  MainTabFocus mainTabFocus = MainTabFocus::Tabs;
+  bool mainTabEntryReleasePending = false;
+
+ private:
+  enum class StandbyBackState : uint8_t { Idle, Pressed, WaitingForRelease };
+  StandbyBackState standbyBackState = StandbyBackState::Idle;
+  bool handleHomeStandbyInput();
+  void resetHomeStandbyInput();
+
+ protected:
+  void exitActivity(const RenderLock& lock);
+  bool handleMainTabInput();
+
+  // Pending activity to be launched on next loop iteration
+  std::unique_ptr<Activity> pendingActivity;
+  enum class PendingAction { None, Push, Pop, Replace };
+  // Shared between the main task (core 0) and the render task (core 1), so it
+  // must be atomic rather than a plain/volatile enum (FreeRTOS SMP data race).
+  std::atomic<PendingAction> pendingAction{PendingAction::None};
+
+  // Task to render and display the activity
+  TaskHandle_t renderTaskHandle = nullptr;
+  static void renderTaskTrampoline(void* param);
+  [[noreturn]] virtual void renderTaskLoop();
+#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+  void settleToGray(RenderLock&& lock, uint32_t generation);
+#endif
+
+  // Set by requestUpdateAndWait(); read and cleared by the render task after render completes.
+  // Note: only one waiting task is supported at a time
+  TaskHandle_t waitingTaskHandle = nullptr;
+
+  // Lock to serialize rendering operations. Must only be used via RenderLock.
+  // Recursive: overlay/bookmark handling on the loop task legitimately nests
+  // RenderLock scopes (openOverlay -> paint/settle helpers, addBookmark ->
+  // updateBookmarkFlag) while the render task holds the same lock for a whole
+  // renderBook(). With a plain mutex a nested take by the holding task blocks
+  // on itself with portMAX_DELAY -- a whole-system freeze with no recovery.
+  SemaphoreHandle_t renderingMutex = nullptr;
+
+  // Cross-task render request flag. requestUpdate() may set it from any task;
+  // loop() consumes and clears it with exchange(false).
+  std::atomic<bool> requestedUpdate{false};
+  std::atomic<uint32_t> idleRenderGeneration{0};
+  std::atomic<const char*> lastIdleCancel{"none"};
+  std::atomic<bool> lastIdleCancelRearms{false};
+
+ public:
+  explicit ActivityManager(GfxRenderer& renderer, MappedInputManager& mappedInput)
+      : renderer(renderer), mappedInput(mappedInput), renderingMutex(xSemaphoreCreateRecursiveMutex()) {
+    assert(renderingMutex != nullptr && "Failed to create rendering mutex");
+    stackActivities.reserve(10);
+  }
+  ~ActivityManager() { assert(false); /* should never be called */ };
+
+  void begin();
+  void loop();
+  // `why` names the canceller in the log when an armed idle pass is dropped (static strings only).
+  // `rearm`: the cancel came from input that queues no render of its own (a finger lifting,
+  // a key released after the turn it started), so the idle pass is retried once input is quiet.
+  void cancelIdleRender(const char* why = "other", const bool rearm = false) {
+    lastIdleCancel.store(why, std::memory_order_relaxed);
+    lastIdleCancelRearms.store(rearm, std::memory_order_relaxed);
+    idleRenderGeneration.fetch_add(1, std::memory_order_relaxed);
+  }
+  bool idleRenderCancelled(uint32_t generation) const {
+    return generation != idleRenderGeneration.load(std::memory_order_relaxed) || isSwitchPending() ||
+           requestedUpdate.load();
+  }
+
+  // Will replace currentActivity and drop all activities on stack
+  void replaceActivity(std::unique_ptr<Activity>&& newActivity);
+
+  // Activities must outlive the caller, so they cannot use stack storage. This
+  // keeps the single required heap allocation fallible under -fno-exceptions.
+  template <typename T, typename... Args>
+  bool replaceActivityWith(Args&&... args) {
+    auto activity = makeUniqueNoThrow<T>(renderer, mappedInput, std::forward<Args>(args)...);
+    if (!activity) {
+      LOG_ERR("ACT", "OOM: activity (%u bytes)", static_cast<unsigned>(sizeof(T)));
+      return false;
+    }
+    replaceActivity(std::move(activity));
+    return true;
+  }
+
+  // goTo... functions are convenient wrapper for replaceActivity()
+  void goToFileTransfer();
+  void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
+  void goToUsbDrive();
+  void goToSettings();
+#ifndef RICKYOS_PRODUCT
+  void goToUglyAvatar();
+#endif
+  void goToReadingStatsMenu();
+#ifdef RICKYOS_PRODUCT
+  void goToRickyReadingStats();
+#endif
+  void goToReadingStats();
+  void goToInxRecent();
+  void goToMainTab(MainTab tab);
+  void goToFileBrowser(std::string path = {});
+  void goToLibrary();
+  void goToRecentBooks();
+  void goToBrowser();
+  void goToPlugins(bool showOpds);
+  void goToReader(std::string path, bool allowFastInitialRefresh = false);
+  void goToSleep(bool fromTimeout = false);
+  void goToBoot();
+  bool goToPostOtaBoot(bool allowAutoPreload);
+  void goToFullScreenMessage(std::string message, EpdFontFamily::Style style = EpdFontFamily::REGULAR);
+  void goToCrashReport();
+  void goToApps();
+#ifndef SAMOS_PRODUCT
+  void goToGomoku();
+#endif
+#if !defined(RICKYOS_PRODUCT) || defined(SAMOS_PRODUCT)
+  void goToSudoku();
+#endif
+#ifdef SAMOS_PRODUCT
+  void goToDictionary();
+  void goToPomodoro();
+  void goToMusic(bool autoPlay = false);
+  // Push the music page over the caller (file browser) playing this file;
+  // Back pops back to the caller's exact position.
+  void pushMusicFile(std::string path);
+  void goToRecorder(bool autoRecord = false);
+#endif
+#ifndef RICKYOS_PRODUCT
+  void goToSokoban();
+  void goToMinesweeper();
+  void goToGame2048();
+  void goToPixelSwitch();
+  void goToWoodfish();
+  void goToBuddy();
+#ifdef ENABLE_CHINESE_VERSION
+  void goToChineseChess();
+#endif
+#endif
+  void goToCalculator();
+#ifndef RICKYOS_PRODUCT
+  void goToAirPage();
+#endif
+  void goToStandby();
+  // Standby or the power-off Sleep screen is in front: the device is at
+  // rest, so touch contact feedback and global touch-key actions stay off.
+  bool atRestShowing() const;
+#ifdef RICKYOS_PRODUCT
+  // Side key / inactivity: Standby over whatever is open. Closing it is a
+  // wake: over the reader it pops back to the book exactly as left (the
+  // reader object stayed on the stack under Standby, and its render redraws
+  // the whole page); over anything else it replaces with a fresh Home
+  // (complete redraw, FULL first frame), never a pop back to an incremental
+  // page underneath. wakeToHome forces Home even over the reader (a
+  // Home-assigned key pressed in Standby means Home, not "wake").
+  void openStandby();
+  void closeStandby(bool wakeToHome = false);
+  bool standbyShowing() const;
+  // Standby asks main to power off once it has run its auto power-off time.
+  void requestPowerOff() { powerOffRequested = true; }
+  bool consumePowerOffRequest() {
+    const bool requested = powerOffRequested;
+    powerOffRequested = false;
+    return requested;
+  }
+#endif
+#ifdef RICKYOS_PRODUCT
+  // Apps → Standby: choose what the sleeping screen shows; full-screen Standby is a row there.
+  void goToStandbySettings();
+#endif
+#if defined(ENABLE_CHINESE_VERSION) && !defined(SAMOS_PRODUCT)
+  void goToWeRead();
+#endif
+  void goHome(HomeMenuItem initialMenuItem = HomeMenuItem::NONE);
+  MainTabFocus getMainTabFocus() const { return mainTabFocus; }
+
+  // This will move current activity to stack instead of deleting it
+  void pushActivity(std::unique_ptr<Activity>&& activity);
+
+  // Remove the currentActivity, returning the last one on stack
+  // Note: if popActivity() on last activity on the stack, we will goHome()
+  void popActivity();
+
+  bool preventAutoSleep() const;
+  bool requiresExclusiveStorageLoop() const;
+  bool isReaderActivity() const;
+  bool keepsBluetoothAlive() const;
+  bool deferBluetoothStart() const;
+  bool handleForcedRefresh();
+  bool skipLoopDelay() const;
+  ScreenshotInfo getScreenshotInfo() const;
+  void prepareForSleep();
+
+  // Returns true when a Push/Pop/Replace is waiting for the render lock.
+  // The render task can call this to abort a long render early and let the
+  // main task proceed with the activity switch.
+  bool isSwitchPending() const { return pendingAction.load() != PendingAction::None; }
+
+  // If immediate is true, the update will be triggered immediately.
+  // Otherwise, it will be deferred until the end of the current loop iteration.
+  void requestUpdate(bool immediate = false);
+
+  // Trigger a render and block until it completes.
+  // Must NOT be called from the render task or while holding a RenderLock.
+  void requestUpdateAndWait();
+#ifdef RICKYOS_PRODUCT
+  bool powerOffRequested = false;
+#endif
+};
+
+extern ActivityManager activityManager;  // singleton, to be defined in main.cpp
