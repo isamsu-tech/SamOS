@@ -1,0 +1,1210 @@
+diff --git a/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.cpp b/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.cpp
+index 00c541a..c4c3575 100644
+--- a/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.cpp
+@@ -38,6 +38,42 @@ constexpr uint8_t CMD_GATE_VOLTAGE = 0x03;
+ constexpr uint8_t CMD_SOURCE_VOLTAGE = 0x04;
+ constexpr uint8_t CMD_WRITE_VCOM = 0x2C;
+ constexpr uint8_t CMD_WRITE_TEMP = 0x1A;
++
++// Metalio GDEM0397T81 stock MCU LUTs (vendor Epaper_LUT_By_MCU tables from
++// the stock firmware). This panel does not drive from the OTP waveform:
++// with the inherited X4 OTP sequences (0xF7/0xFC) BUSY pulses ~84 ms and
++// the image never changes (SamOS v1 real-device log, 2026-12-15; same
++// failure as SamReader v3.2). Stock loads these via 0x32 and refreshes
++// with 0x22=0xC4 (full/fast) / 0xCC (partial). [0..104] waveform,
++// [105] gate, [106..108] source, [109] VCOM.
++constexpr uint8_t kMetalioLutFast[112] = {
++    0xA8, 0x00, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x54, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0xA8, 0x00, 0x55, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x54, 0x00, 0xAA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
++    0x0C, 0x0D, 0x0B, 0x01, 0x00, 0x0, 0x0, 0x0, 0x0, 0x0,
++    0x0A, 0x0A, 0x05, 0x0B, 0x00, 0x0, 0x0, 0x0, 0x0, 0x0,
++    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
++    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0,
++    0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x01, 0x01,
++    0x22, 0x22, 0x22, 0x22, 0x22, 0x17, 0x41, 0xA8, 0x32, 0x30,
++    0x0, 0x0,
++};
++constexpr uint8_t kMetalioLutPartial[112] = {
++    0x74, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0xA8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x54, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x02, 0x23, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
++    0x44, 0x44, 0x44, 0x44, 0x44, 0x00, 0x41, 0x8E, 0x32, 0x60,
++    0x00, 0x00,
++};
+ constexpr uint8_t CMD_DEEP_SLEEP = 0x10;
+ 
+ constexpr uint8_t DRIVER_OUTPUT_SCAN = 0x02;  // SM=1 interlaced, TB=0 (base)
+@@ -156,6 +192,10 @@ static const CrossMuxSsd1677Config& crossmuxSsd1677MetalioConfig() {
+     value.borderWaveformFast = 0x80;
+     value.borderWaveformGray = 0x80;
+     value.powerOffSequence = 0x83;
++    // Stock MCU-LUT sequences, not the X4 OTP ones (see kMetalioLutFast).
++    value.fullSeqOverride = 0xC4;
++    value.fastSeqOverride = 0xCC;
++    value.halfSeqOverride = 0xD7;
+     value.borderWaveformPowerOff = 0x80;
+     value.cleanPolicy = CrossMuxSsd1677CleanPolicy::BlackPulse;
+     return value;
+@@ -294,6 +334,7 @@ void CrossMuxSsd1677Driver::initController(EpdBus& bus) {
+   // sequence powers down after every page), so arm an explicit one-shot full
+   // refresh for the first paint — it clears the boot screen and seeds the baseline.
+   _needsInitialFull = (_cfg.fullSeqOverride != 0);
++  _metalioLutLoaded = 0;
+ }
+ 
+ void CrossMuxSsd1677Driver::setRamArea(EpdBus& bus, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+@@ -375,6 +416,30 @@ void CrossMuxSsd1677Driver::refresh(EpdBus& bus, RefreshMode mode, bool turnOff,
+                               : (mode == RefreshMode::Half && _cfg.halfSeqOverride != 0) ? _cfg.halfSeqOverride
+                                                                                          : _cfg.fullSeqOverride;
+   if (seqOverride != 0 && !_customLutActive) {
++#if FREEINK_DEVICE_METALIO_EINK4
++    if (BoardConfig::ACTIVE.board == BoardConfig::Board::MetalioEink4) {
++      // (Re)load the stock MCU LUT whenever the mode family changes or a
++      // grayscale LUT overwrote it; OTP waveform alone does not paint.
++      const uint8_t want = (mode == RefreshMode::Fast) ? 2 : 1;
++      if (_metalioLutLoaded != want) {
++        const uint8_t* lut = (want == 2) ? kMetalioLutPartial : kMetalioLutFast;
++        bus.cmd(CMD_WRITE_VCOM);
++        bus.data(lut[109]);
++        bus.cmd(CMD_GATE_VOLTAGE);
++        bus.data(lut[105]);
++        bus.cmd(CMD_SOURCE_VOLTAGE);
++        bus.data(lut[106]);
++        bus.data(lut[107]);
++        bus.data(lut[108]);
++        bus.cmd(CMD_WRITE_LUT);
++        for (uint16_t i = 0; i < 105; i++) bus.data(lut[i]);
++        bus.waitBusy("metalio LUT load");
++        _metalioLutLoaded = want;
++      }
++      bus.cmd(0x3F);  // stock POST_FULL_UPDATE_OPT before every activation
++      bus.data(0x02);
++    }
++#endif
+     // Track the border waveform to the refresh mode (vendor parity): a partial/DU
+     // (fast) refresh leaves the border driven dark if it keeps the full-refresh
+     // border, producing a black ring around the page. 0 = leave the init value.
+@@ -929,6 +994,7 @@ void CrossMuxSsd1677Driver::setCustomLut(EpdBus& bus, bool enabled, const unsign
+   }
+ 
+   _customLutActive = true;
++  _metalioLutLoaded = 0;  // grayscale LUT overwrote the B/W MCU LUT
+ }
+ 
+ void CrossMuxSsd1677Driver::deepSleep(EpdBus& bus) {
+diff --git a/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.h b/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.h
+index fab9108..b357d31 100644
+--- a/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.h
++++ b/libs/display/FreeInkDisplay/src/driver/CrossMuxSsd1677Driver.h
+@@ -175,6 +175,7 @@ class CrossMuxSsd1677Driver : public PanelDriver {
+   enum class GrayState : uint8_t { None, NeedsClean, BaselineSynced };
+   GrayState _grayState = GrayState::None;
+   bool _customLutActive = false;
++  uint8_t _metalioLutLoaded = 0;  // 0 none, 1 stock fast/full, 2 stock partial
+   bool _darkBackground = false;
+   // Async 0xFC updates cannot issue the separate power-off activation until the
+   // display waveform completes; displayFinish() consumes this flag.
+diff --git a/libs/hardware/AudioManager/include/AudioManager.h b/libs/hardware/AudioManager/include/AudioManager.h
+index af88af6..32bf2be 100644
+--- a/libs/hardware/AudioManager/include/AudioManager.h
++++ b/libs/hardware/AudioManager/include/AudioManager.h
+@@ -51,7 +51,8 @@ class AudioManager {
+   bool begin();
+   bool present() const;
+ 
+-  // Analog output volume, 0-100 (maps onto the codec's OUT1/OUT2 registers).
++  // Output volume, 0-100 (codec registers where present, squared software
++  // gain on the Metalio module path).
+   void setVolume(uint8_t percent);
+ 
+   // Starts WAV playback (16-bit PCM, mono or stereo, 8-48 kHz). Stops any
+@@ -60,7 +61,10 @@ class AudioManager {
+ 
+   // Starts headerless PCM playback. Mono samples are duplicated to both I2S
+   // slots. Only 16-bit little-endian, 1-2 channels, and 8-48 kHz are accepted.
+-  bool playPcm(const PcmSource& source, uint32_t sampleRate, uint8_t channels);
++  // taskStackBytes: playback task stack. Callers whose source callback
++  // only copies from a ring (Xiaozhi) can pass a small stack; decoder
++  // callbacks keep the default. Internal RAM is the scarce resource.
++  bool playPcm(const PcmSource& source, uint32_t sampleRate, uint8_t channels, uint32_t taskStackBytes = 8192);
+ 
+   // Convenience: play from a memory buffer (e.g. an embedded default sound).
+   bool playBuffer(const uint8_t* data, size_t len, bool loop);
+@@ -87,7 +91,7 @@ class AudioManager {
+   static void taskEntry(void* self);
+   void taskLoop();
+   bool parseWavHeader(const WavSource& source, WavInfo& info);
+-  bool startPlayback(const WavSource& source, const WavInfo& info, bool loop);
++  bool startPlayback(const WavSource& source, const WavInfo& info, bool loop, uint32_t taskStackBytes = 8192);
+   bool ensureI2s(uint32_t sampleRate);
+   void teardownI2s();
+ 
+@@ -98,8 +102,13 @@ class AudioManager {
+   void rollbackBegin();
+ 
+   bool begun_ = false;
++  // Software volume for outputs without a codec volume register (Metalio
++  // module); updated live during playback. Codec boards also store it so
++  // setVolume() before begin() is not lost.
++  std::atomic<uint8_t> volume_{50};
+   std::atomic<PlaybackState> playbackState_{PlaybackState::Idle};
+   TaskHandle_t task_ = nullptr;
++  bool taskStackPsram_ = false;  // created WithCaps(SPIRAM): must vTaskDeleteWithCaps
+ 
+   WavSource source_;
+   WavInfo wav_;
+diff --git a/libs/hardware/AudioManager/src/AudioManager.cpp b/libs/hardware/AudioManager/src/AudioManager.cpp
+index 3987e73..bf80d3d 100644
+--- a/libs/hardware/AudioManager/src/AudioManager.cpp
++++ b/libs/hardware/AudioManager/src/AudioManager.cpp
+@@ -8,8 +8,12 @@
+ 
+ #include <Wire.h>
+ #include <driver/i2s_std.h>
++#if FREEINK_DEVICE_METALIO_EINK4
++#include <MetalioAudio.h>
++#endif
+ 
+ #include <memory>
++#include <esp_heap_caps.h>
+ 
+ namespace freeink {
+ 
+@@ -63,6 +67,30 @@ uint32_t readLE32(const uint8_t* p) {
+ }
+ uint16_t readLE16(const uint8_t* p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
+ 
++bool isMetalioModule() {
++#if FREEINK_DEVICE_METALIO_EINK4
++  return BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule;
++#else
++  return false;
++#endif
++}
++
++// i2s_channel_write may accept only part of the buffer (DMA pressure);
++// loop until everything is queued or the write fails/times out.
++bool writeAll(i2s_chan_handle_t tx, const void* data, size_t bytes, uint32_t timeoutMs) {
++  const uint8_t* p = static_cast<const uint8_t*>(data);
++  while (bytes > 0) {
++    size_t written = 0;
++    if (i2s_channel_write(tx, p, bytes, &written, pdMS_TO_TICKS(timeoutMs)) != ESP_OK || written == 0 ||
++        written > bytes) {
++      return false;
++    }
++    p += written;
++    bytes -= written;
++  }
++  return true;
++}
++
+ bool isEs8311(BoardConfig::AudioOutput output) {
+   return output == BoardConfig::AudioOutput::I2sEs8311 ||
+          output == BoardConfig::AudioOutput::I2sEs8311Mclk16k;
+@@ -73,7 +101,8 @@ bool isEs8311(BoardConfig::AudioOutput output) {
+ bool AudioManager::present() const {
+   return BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::I2sEs8388 ||
+          isEs8311(BoardConfig::ACTIVE.audio.output) ||
+-         BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::I2sDac;
++         BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::I2sDac ||
++         BoardConfig::ACTIVE.audio.output == BoardConfig::AudioOutput::MetalioModule;
+ }
+ 
+ bool AudioManager::codecWrite(uint8_t reg, uint8_t value) {
+@@ -124,6 +153,16 @@ bool AudioManager::begin() {
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   if (!present()) return false;
+ 
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    // Sends the module mode commands on first acquire (700 ms vendor delay)
++    // and claims the shared duplex bus; a second speaker instance fails here.
++    if (!metalio::acquireAudio(this, false)) return false;
++    begun_ = true;
++    return true;
++  }
++#endif
++
+   if (cfg.ampEnable != BoardConfig::PIN_UNASSIGNED) {
+     pinMode(cfg.ampEnable, OUTPUT);
+     digitalWrite(cfg.ampEnable, LOW);  // amp comes up only during playback
+@@ -151,8 +190,9 @@ bool AudioManager::begin() {
+ 
+ void AudioManager::setVolume(uint8_t percent) {
+   if (percent > 100) percent = 100;
++  volume_.store(percent, std::memory_order_release);
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+-  if (cfg.codecAddr == 0) return;
++  if (cfg.codecAddr == 0) return;  // Metalio module: software gain in taskLoop
+   if (isEs8311(cfg.output)) {
+     // Single DAC volume register, 0.5 dB/step; full scale matches the init
+     // value M5 ships for this speaker (+16 dB).
+@@ -179,12 +219,28 @@ void AudioManager::codecMute(bool mute) {
+ }
+ 
+ void AudioManager::setAmp(bool on) {
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    metalio::setAmplifier(on);
++    return;
++  }
++#endif
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   if (cfg.ampEnable == BoardConfig::PIN_UNASSIGNED) return;
+   digitalWrite(cfg.ampEnable, on ? HIGH : LOW);
+ }
+ 
+ void AudioManager::rollbackBegin() {
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    setAmp(false);
++    metalio::releaseAudio(this, false);
++    txChan_ = nullptr;
++    chanEnabled_ = false;
++    currentRate_ = 0;
++    return;
++  }
++#endif
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   setAmp(false);
+   teardownI2s();
+@@ -195,8 +251,41 @@ void AudioManager::rollbackBegin() {
+ 
+ void AudioManager::powerDown() {
+   const auto& cfg = BoardConfig::ACTIVE.audio;
++#if FREEINK_DEVICE_METALIO_EINK4
++  // Metalio: do not gate on begun_. If the bus slot still names this
++  // object while begun_ was lost (flag inconsistency after a failed
++  // start), only an unconditional release can clear the claim;
++  // releaseAudio() itself no-ops when another owner holds the slot.
++  if (!begun_ && !isPlaying()) {
++    if (isMetalioModule()) metalio::releaseAudio(this, false);
++    return;
++  }
++#else
+   if (!begun_) return;
++#endif
+   stop();
++  // If the playback task did not reach Idle (blocked in a source
++  // read that ignores stop), do NOT release the claim or mark
++  // not-begun: the live task still references this object and the
++  // shared bus. Keeping begun_/claim makes the residual state
++  // explicit and retryable instead of leaving a dangling owner
++  // pointer that blocks every later acquire.
++  if (playbackState_.load(std::memory_order_acquire) != PlaybackState::Idle) {
++    log_e("audio powerDown deferred: playback task still running");
++    setAmp(false);
++    return;
++  }
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    // Release only the speaker side; an active microphone keeps the bus.
++    metalio::releaseAudio(this, false);
++    txChan_ = nullptr;
++    chanEnabled_ = false;
++    currentRate_ = 0;
++    begun_ = false;
++    return;
++  }
++#endif
+   teardownI2s();
+   if (isEs8311(cfg.output)) {
+     // Like M5Unified's disable path: drop the amp and the codec rail.
+@@ -247,6 +336,21 @@ bool AudioManager::parseWavHeader(const WavSource& source, WavInfo& info) {
+ }
+ 
+ bool AudioManager::ensureI2s(uint32_t sampleRate) {
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    // The module supplies the clocks; 16 kHz is the only rate it offers.
++    // Callers resample other rates in software before playPcm().
++    if (sampleRate != metalio::AUDIO_RATE) {
++      log_e("Metalio module supports 16 kHz PCM only");
++      return false;
++    }
++    if (!metalio::startAudio(this, false)) return false;
++    txChan_ = metalio::audioBus().tx;
++    chanEnabled_ = true;
++    currentRate_ = sampleRate;
++    return true;
++  }
++#endif
+   const auto& cfg = BoardConfig::ACTIVE.audio;
+   if (cfg.output == BoardConfig::AudioOutput::I2sEs8311Mclk16k && sampleRate != 16000) {
+     log_e("external-mclk ES8311 supports 16 kHz PCM only");
+@@ -307,6 +411,15 @@ bool AudioManager::ensureI2s(uint32_t sampleRate) {
+ }
+ 
+ void AudioManager::teardownI2s() {
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (isMetalioModule()) {
++    metalio::stopAudio(this, false);
++    txChan_ = nullptr;
++    chanEnabled_ = false;
++    currentRate_ = 0;
++    return;
++  }
++#endif
+   if (!txChan_) return;
+   i2s_chan_handle_t tx = (i2s_chan_handle_t)txChan_;
+   if (chanEnabled_) i2s_channel_disable(tx);
+@@ -317,6 +430,7 @@ void AudioManager::teardownI2s() {
+ }
+ 
+ bool AudioManager::play(const WavSource& source, bool loop) {
++  if (!source.read || !source.seek) return false;
+   if (!begun_ && !begin()) return false;
+   stop();
+ 
+@@ -334,8 +448,9 @@ bool AudioManager::play(const WavSource& source, bool loop) {
+   return startPlayback(source, info, loop);
+ }
+ 
+-bool AudioManager::playPcm(const PcmSource& source, uint32_t sampleRate, uint8_t channels) {
+-  if (!source.read || sampleRate < 8000 || sampleRate > 48000 || (channels != 1 && channels != 2)) {
++bool AudioManager::playPcm(const PcmSource& source, uint32_t sampleRate, uint8_t channels, uint32_t taskStackBytes) {
++  if (!source.read || sampleRate < 8000 || sampleRate > 48000 || (channels != 1 && channels != 2) ||
++      (isMetalioModule() && sampleRate != 16000)) {
+     log_e("unsupported PCM (need 16-bit LE, 1-2ch, 8-48 kHz)");
+     return false;
+   }
+@@ -358,10 +473,10 @@ bool AudioManager::playPcm(const PcmSource& source, uint32_t sampleRate, uint8_t
+   WavSource wavSource;
+   wavSource.read = source.read;
+   wavSource.seek = source.seek;
+-  return startPlayback(wavSource, info, false);
++  return startPlayback(wavSource, info, false, taskStackBytes);
+ }
+ 
+-bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, bool loop) {
++bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, bool loop, uint32_t taskStackBytes) {
+   // Unmute the DAC (stop() mutes it). Codec writes stay on the caller's core
+   // so the shared I2C bus is never touched from the audio task. The speaker
+   // amp comes up in the playback task once silence is flowing — enabling it
+@@ -374,16 +489,42 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
+   playbackState_.store(PlaybackState::Playing, std::memory_order_release);
+ 
+   // Same shape as the OEM "musicTask" (high priority, core 0 — the Arduino
+-  // loop owns core 1); 8K stack covers the on-stack sample buffers.
+-  if (xTaskCreatePinnedToCore(taskEntry, "audio_play", 8192, this, 10, &task_, 0) != pdPASS) {
++  // loop owns core 1). v2.2: the 1K+4K sample buffers moved to PSRAM
++  // (taskLoop), so the stack only carries call frames + source-callback
++  // decode; 8K default, ring-copy callers (Xiaozhi) pass 6K. The old
++  // 12K contiguous internal stack was exactly what failed to allocate
++  // on device (intLargest=7156 at SPK_PLAYPCM, v2.1).
++  if (taskStackBytes < 4096) taskStackBytes = 4096;
++  // Stack in PSRAM first, like the stock Metalio firmware's audio tasks
++  // (xTaskCreateWithCaps + MALLOC_CAP_SPIRAM; TCB stays internal):
++  // internal DRAM fragmentation is exactly what killed Xiaozhi speaker
++  // start on device. Fall back to an internal stack if PSRAM is absent.
++  taskStackPsram_ = true;
++  if (xTaskCreatePinnedToCoreWithCaps(taskEntry, "audio_play", taskStackBytes, this, 10, &task_, 0,
++                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
++    taskStackPsram_ = false;
++    if (xTaskCreatePinnedToCore(taskEntry, "audio_play", taskStackBytes, this, 10, &task_, 0) != pdPASS) {
+     task_ = nullptr;
+     playbackState_.store(PlaybackState::Idle, std::memory_order_release);
+-    return false;
++    setAmp(false);
++#if FREEINK_DEVICE_METALIO_EINK4
++    if (isMetalioModule()) {
++      metalio::stopAudio(this, false);
++      chanEnabled_ = false;
++    } else
++#endif
++    if (txChan_ && chanEnabled_) {
++      i2s_channel_disable((i2s_chan_handle_t)txChan_);
++      chanEnabled_ = false;
++    }
++      return false;
++    }
+   }
+   return true;
+ }
+ 
+ bool AudioManager::playBuffer(const uint8_t* data, size_t len, bool loop) {
++  if (!data || len == 0) return false;
+   // Shared offset state lives in the lambdas; play() copies them.
+   auto offset = std::make_shared<size_t>(0);
+   WavSource src;
+@@ -437,24 +578,50 @@ void AudioManager::taskEntry(void* self) { static_cast<AudioManager*>(self)->tas
+ 
+ void AudioManager::taskLoop() {
+   i2s_chan_handle_t tx = (i2s_chan_handle_t)txChan_;
+-  alignas(int16_t) uint8_t inBuf[READ_CHUNK];
+-  // Mono is duplicated into both slots, so the out buffer is 2x.
+-  int16_t outBuf[READ_CHUNK];
+-
+-  // Prime the line with silence, then raise the amp: the AW8737A pops loudly
+-  // when enabled against an idle or just-started I2S line.
+-  memset(outBuf, 0, sizeof(outBuf));
+-  for (int i = 0; i < 2; ++i) {
+-    size_t written = 0;
+-    if (i2s_channel_write(tx, outBuf, sizeof(outBuf), &written, pdMS_TO_TICKS(200)) != ESP_OK) break;
++  const bool metalioModule = isMetalioModule();
++  // Sample buffers in PSRAM (fallback internal): 5 KB on the task stack
++  // forced a 12 KB contiguous internal stack allocation, which is what
++  // ran out on device. i2s_channel_write copies into DMA buffers, so
++  // the source buffer itself need not be DMA/internal memory.
++  uint8_t* inBuf = static_cast<uint8_t*>(
++      heap_caps_malloc(READ_CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++  if (!inBuf) inBuf = static_cast<uint8_t*>(heap_caps_malloc(READ_CHUNK, MALLOC_CAP_8BIT));
++  int32_t* out32 = static_cast<int32_t*>(
++      heap_caps_malloc(READ_CHUNK * sizeof(int32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
++  if (!out32)
++    out32 = static_cast<int32_t*>(heap_caps_malloc(READ_CHUNK * sizeof(int32_t), MALLOC_CAP_8BIT));
++  int16_t* outBuf = reinterpret_cast<int16_t*>(out32);
++  if (!inBuf || !out32) {
++    heap_caps_free(inBuf);
++    heap_caps_free(out32);
++    playbackState_.store(PlaybackState::Idle, std::memory_order_release);
++    task_ = nullptr;
++    if (taskStackPsram_) vTaskDeleteWithCaps(nullptr); else vTaskDelete(nullptr);
++    return;
++  }
++
++  // Prime the line with silence, then raise the amp: enabling it against an
++  // idle or just-started I2S line is an audible pop. The Metalio module
++  // gets 128 frames (8 ms); if even silence cannot be queued its clocks are
++  // missing, so exit with the amp still off instead of spinning.
++  memset(out32, 0, READ_CHUNK * sizeof(int32_t));
++  bool primed = true;
++  if (metalioModule) {
++    primed = writeAll(tx, out32, 128 * 2 * sizeof(int32_t), 200);
++  } else {
++    for (int i = 0; i < 2; ++i) {
++      if (!writeAll(tx, outBuf, READ_CHUNK * sizeof(int16_t), 200)) break;
++    }
+   }
+-  setAmp(true);
+-  if (BoardConfig::ACTIVE.audio.ampSettleMs > 0) {
+-    vTaskDelay(pdMS_TO_TICKS(BoardConfig::ACTIVE.audio.ampSettleMs));
++  if (primed) {
++    setAmp(true);
++    if (BoardConfig::ACTIVE.audio.ampSettleMs > 0) {
++      vTaskDelay(pdMS_TO_TICKS(BoardConfig::ACTIVE.audio.ampSettleMs));
++    }
+   }
+ 
+   size_t consumed = 0;
+-  bool draining = false;
++  bool draining = !primed;
+   uint8_t drainBuffers = 0;
+   for (;;) {
+     PlaybackState state = playbackState_.load(std::memory_order_acquire);
+@@ -487,9 +654,9 @@ void AudioManager::taskLoop() {
+         }
+         continue;
+       }
+-      memset(outBuf, 0, sizeof(outBuf));
+-      size_t written = 0;
+-      if (i2s_channel_write(tx, outBuf, sizeof(outBuf), &written, pdMS_TO_TICKS(200)) != ESP_OK) {
++      memset(out32, 0, READ_CHUNK * sizeof(int32_t));
++      const size_t silenceBytes = metalioModule ? 256 * 2 * sizeof(int32_t) : READ_CHUNK * sizeof(int16_t);
++      if (!writeAll(tx, out32, silenceBytes, 200)) {
+         playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
+         break;
+       }
+@@ -517,50 +684,87 @@ void AudioManager::taskLoop() {
+       continue;
+     }
+ 
+-    const int n = source_.read(inBuf, want);
+-    if (n <= 0) {
+-      if (loop_ && source_.seek(wav_.dataStart)) {
++    // Sources may return short reads (SD, decoders); accumulate whole
++    // frames instead of treating a partial frame as an error.
++    size_t filled = 0;
++    bool sourceError = false;
++    while (filled < want) {
++      if (filled > 0 && playbackState_.load(std::memory_order_acquire) == PlaybackState::Stopping) break;
++      const int n = source_.read(inBuf + filled, want - filled);
++      if (n < 0 || static_cast<size_t>(n) > want - filled) {
++        sourceError = true;
++        break;
++      }
++      if (n == 0) break;
++      filled += static_cast<size_t>(n);
++    }
++    if (sourceError) {
++      log_e("PCM source error");
++      playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
++      break;
++    }
++    if (filled == 0) {
++      if (loop_ && source_.seek && source_.seek(wav_.dataStart)) {
+         consumed = 0;
+         continue;
+       }
+       draining = true;
+       continue;
+     }
+-    if (n > static_cast<int>(want) || static_cast<size_t>(n) % frameBytes != 0) {
+-      log_e("PCM source returned an invalid byte count");
+-      playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
+-      break;
++    filled -= filled % frameBytes;
++    if (filled == 0) {
++      draining = true;
++      continue;
+     }
+-    consumed += n;
++    consumed += filled;
+ 
+-    const int16_t* samples = (const int16_t*)inBuf;
++    const int16_t* samples = reinterpret_cast<const int16_t*>(inBuf);
++    const size_t frames = filled / frameBytes;
+     size_t outBytes;
+-    if (wav_.channels == 1) {
+-      const int frames = n / 2;
+-      for (int i = 0; i < frames; ++i) {
++    if (metalioModule) {
++#if FREEINK_DEVICE_METALIO_EINK4
++      const uint8_t volume = volume_.load(std::memory_order_acquire);
++      for (size_t i = 0; i < frames; ++i) {
++        const int16_t left = samples[wav_.channels == 1 ? i : i * 2];
++        const int16_t right = samples[wav_.channels == 1 ? i : i * 2 + 1];
++        out32[i * 2] = metalio::outputSample(left, volume);
++        out32[i * 2 + 1] = metalio::outputSample(right, volume);
++      }
++#endif
++      outBytes = frames * 2 * sizeof(int32_t);
++    } else if (wav_.channels == 1) {
++      for (size_t i = 0; i < frames; ++i) {
+         outBuf[i * 2] = samples[i];
+         outBuf[i * 2 + 1] = samples[i];
+       }
+-      outBytes = (size_t)frames * 4;
++      outBytes = frames * 4;
+     } else {
+-      memcpy(outBuf, inBuf, n);
+-      outBytes = (size_t)n;
++      memcpy(outBuf, inBuf, filled);
++      outBytes = filled;
+     }
+ 
+-    size_t written = 0;
+-    if (i2s_channel_write(tx, outBuf, outBytes, &written, pdMS_TO_TICKS(1000)) != ESP_OK) {
++    if (!writeAll(tx, out32, outBytes, 1000)) {
+       playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
+       break;
+     }
+   }
+ 
+   setAmp(false);
+-  i2s_channel_disable(tx);
++#if FREEINK_DEVICE_METALIO_EINK4
++  if (metalioModule) {
++    metalio::stopAudio(this, false);
++  } else
++#endif
++  {
++    i2s_channel_disable(tx);
++  }
+   chanEnabled_ = false;
++  heap_caps_free(inBuf);
++  heap_caps_free(out32);
+ 
+   task_ = nullptr;
+   playbackState_.store(PlaybackState::Idle, std::memory_order_release);
+-  vTaskDelete(nullptr);
++  if (taskStackPsram_) vTaskDeleteWithCaps(nullptr); else vTaskDelete(nullptr);
+ }
+ 
+ }  // namespace freeink
+@@ -572,13 +776,13 @@ bool AudioManager::present() const { return false; }
+ bool AudioManager::begin() { return false; }
+ void AudioManager::setVolume(uint8_t) {}
+ bool AudioManager::play(const WavSource&, bool) { return false; }
+-bool AudioManager::playPcm(const PcmSource&, uint32_t, uint8_t) { return false; }
++bool AudioManager::playPcm(const PcmSource&, uint32_t, uint8_t, uint32_t) { return false; }
+ bool AudioManager::playBuffer(const uint8_t*, size_t, bool) { return false; }
+ bool AudioManager::requestRestart() { return false; }
+ void AudioManager::stop() {}
+ void AudioManager::powerDown() {}
+ bool AudioManager::parseWavHeader(const WavSource&, WavInfo&) { return false; }
+-bool AudioManager::startPlayback(const WavSource&, const WavInfo&, bool) { return false; }
++bool AudioManager::startPlayback(const WavSource&, const WavInfo&, bool, uint32_t) { return false; }
+ bool AudioManager::ensureI2s(uint32_t) { return false; }
+ void AudioManager::teardownI2s() {}
+ bool AudioManager::codecInit() { return false; }
+diff --git a/libs/hardware/BatteryMonitor/include/BatteryMonitor.h b/libs/hardware/BatteryMonitor/include/BatteryMonitor.h
+index 41b404c..b87975d 100644
+--- a/libs/hardware/BatteryMonitor/include/BatteryMonitor.h
++++ b/libs/hardware/BatteryMonitor/include/BatteryMonitor.h
+@@ -74,6 +74,13 @@ public:
+     //     a board with a gauge but no charger IC (e.g. X3) still reports it.
+     bool isCharging() const;
+ 
++    // Signed battery current in mA (+ charging / - discharging) from the
++    // BQ27220 Current() register. False when the board has no such gauge
++    // or the read failed. SamOS v3.4: the stock Metalio display policy
++    // keys its monotonic step direction and charging flag off this value
++    // with a +-5 mA deadband.
++    bool readCurrentMa(int16_t& out) const;
++
+     // True when external power (a USB cable or charger) is physically present.
+     //
+     // This is NOT isCharging(): a full battery stops charging while still
+diff --git a/libs/hardware/BatteryMonitor/src/BatteryMonitor.cpp b/libs/hardware/BatteryMonitor/src/BatteryMonitor.cpp
+index e674fec..cd67b63 100644
+--- a/libs/hardware/BatteryMonitor/src/BatteryMonitor.cpp
++++ b/libs/hardware/BatteryMonitor/src/BatteryMonitor.cpp
+@@ -630,6 +630,20 @@ bool BatteryMonitor::isCharging() const {
+   return digitalRead(_chargeStatusPin) == chargeActiveLevel();
+ }
+ 
++bool BatteryMonitor::readCurrentMa(int16_t& out) const {
++#if FREEINK_BATTERY_I2C_GAUGE
++  const auto& g = BoardConfig::ACTIVE.batteryGauge;
++  if (g.gaugeAddr != 0 && g.gaugeType != BoardConfig::GaugeType::Cw2017 &&
++      g.gaugeType != BoardConfig::GaugeType::Cw32L010Pmu) {
++    uint16_t raw = 0;
++    if (!readReg16(g.gaugeAddr, BQ27220_CURRENT, raw)) return false;
++    out = static_cast<int16_t>(raw);
++    return true;
++  }
++#endif
++  return false;
++}
++
+ bool BatteryMonitor::isExternalPowerPresent(bool* known) const {
+   bool observed = false;
+ #if FREEINK_BATTERY_I2C_GAUGE
+diff --git a/libs/hardware/BoardConfig/include/BoardConfig.h b/libs/hardware/BoardConfig/include/BoardConfig.h
+index 609a713..07cf21e 100644
+--- a/libs/hardware/BoardConfig/include/BoardConfig.h
++++ b/libs/hardware/BoardConfig/include/BoardConfig.h
+@@ -333,13 +333,14 @@
+ #endif
+ #ifndef FREEINK_CAP_AUDIO
+ #define FREEINK_CAP_AUDIO \
+-  (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_WAVESHARE_EPAPER_397)
++  (FREEINK_DEVICE_MURPHY || FREEINK_DEVICE_M5 || FREEINK_DEVICE_WAVESHARE_EPAPER_397 || \
++   FREEINK_DEVICE_METALIO_EINK4)
+ #endif
+ // Microphone capture (PDM in). Separate from FREEINK_CAP_AUDIO (output): the
+ // Sticky has a PDM mic but no output codec. The Microphone lib compiles its
+ // i2s_pdm RX path only when this is set; otherwise it links stub bodies.
+ #ifndef FREEINK_CAP_MIC
+-#define FREEINK_CAP_MIC (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO)
++#define FREEINK_CAP_MIC (FREEINK_DEVICE_STICKY || FREEINK_DEVICE_PAPERMONO || FREEINK_DEVICE_METALIO_EINK4)
+ #endif
+ // On-board I2C sensors. Each lib (Rtc / EnvironmentSensor / Imu) compiles its
+ // I2C driver only when its flag is set; otherwise it links stub bodies.
+@@ -355,7 +356,8 @@
+ #endif
+ #ifndef FREEINK_CAP_IMU
+ #define FREEINK_CAP_IMU \
+-  (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_READPICO || FREEINK_DEVICE_WS397)
++  (FREEINK_DEVICE_X3 || FREEINK_DEVICE_STICKY || FREEINK_DEVICE_X4CLASSIC || FREEINK_DEVICE_READPICO || \
++   FREEINK_DEVICE_WS397 || FREEINK_DEVICE_METALIO_EINK4)
+ #endif
+ // LEDC PWM buzzer (tone beeper). The Buzzer lib drives the AudioConfig.buzzer
+ // pin; on for boards that wire one (Sticky GPIO48, Murphy GPIO46, PaperS3
+@@ -707,7 +709,7 @@ struct LedConfig {
+ 
+ // Microphone input path (MicInput::None disables it). PDM mics (e.g. the Sticky's
+ // MSM261DDB020) need a clock out + data in; `enable` powers the mic rail.
+-enum class MicInput : uint8_t { None, Pdm };
++enum class MicInput : uint8_t { None, Pdm, MetalioModule };
+ struct MicConfig {
+   MicInput input;
+   int8_t clk;     // PDM clock (output to mic)
+@@ -938,6 +940,17 @@ constexpr AudioConfig M5_PAPERCOLOR_AUDIO = {
+ constexpr AudioConfig WAVESHARE_EPAPER_397_AUDIO = {
+     AudioOutput::I2sEs8311Mclk16k, 14, 47, 48, 13, PIN_UNASSIGNED, true, 39, 41, 42, 0x18, PIN_UNASSIGNED, 10};
+ 
++// Metalio E-Ink 4 external Bluetooth-audio module (docs/metalio-audio.md):
++// the module supplies the 16 kHz I2S clocks (BCLK6/WS43) after the UART2
++// AT+RX=2 / AT+MODE=1 setup; ESP32 drives DOUT7 and reads mic DIN17.
++// The speaker amp select/enable are TCA9555 lines (P0.1 low = ESP32 path,
++// P0.4 = PA), not GPIOs, so enable/ampEnable stay unassigned here and
++// metalio::setAmplifier() owns them.
++constexpr AudioConfig METALIO_EINK4_AUDIO = {AudioOutput::MetalioModule, 6, 43, 7, PIN_UNASSIGNED,
++                                             PIN_UNASSIGNED, true, PIN_UNASSIGNED, PIN_UNASSIGNED,
++                                             PIN_UNASSIGNED, 0, PIN_UNASSIGNED};
++constexpr MicConfig METALIO_EINK4_MIC = {MicInput::MetalioModule, 43, 17, PIN_UNASSIGNED, true};
++
+ // Sticky has no output codec (PDM mic in only) — just the LEDC buzzer on GPIO48,
+ // driven by the Buzzer lib. output=None so hasAudio() stays false; the buzzer
+ // field carries the tone pin (mirrors how MURPHY_AUDIO carries its buzzer).
+@@ -1966,13 +1979,13 @@ constexpr BoardProfile METALIO_EINK4 = {
+     {TouchController::Cst816s, 41, 42, 1, PIN_UNASSIGNED, 0x15, 0, 799, 0, 479, false, 0, true, false, PIN_UNASSIGNED,
+      true, false, true, true},
+     NO_FRONTLIGHT,
+-    NO_AUDIO,
++    METALIO_EINK4_AUDIO,
+     NO_LEDS,
+     NO_FLIP,
+     {38, 40, 39, PIN_UNASSIGNED, PIN_UNASSIGNED, PIN_UNASSIGNED, 1},
+     // CX25601N at 0x6B is NOT BQ25896-compatible. Use gauge-native charging status.
+     {41, 42, 400000, 0x55, 0, 0, GaugeType::Bq27220},
+-    NO_MIC,
++    METALIO_EINK4_MIC,
+     {41, 42, 400000, 0x51, 0, 0, 0, RtcType::Pcf8563, ImuType::None},
+     1.2f};
+ static_assert(METALIO_EINK4.displayWidth / 8 * METALIO_EINK4.displayHeight == 48000);
+diff --git a/libs/hardware/BoardConfig/include/MetalioAudio.h b/libs/hardware/BoardConfig/include/MetalioAudio.h
+index 3c311e3..43ca3b9 100644
+--- a/libs/hardware/BoardConfig/include/MetalioAudio.h
++++ b/libs/hardware/BoardConfig/include/MetalioAudio.h
+@@ -4,9 +4,12 @@
+ // Lifecycle calls belong to one hardware/control task. One reader and one
+ // writer may stream concurrently; end/powerDown must not race their own I/O.
+ #include <BoardConfig.h>
++#include <MetalioEink4Board.h>
+ #include <HardwareSerial.h>
+ #include <driver/i2s_std.h>
+ #include <detail/MetalioPcm.h>
++#include <esp_err.h>
++#include <esp_heap_caps.h>
+ 
+ namespace freeink { namespace metalio {
+ constexpr uint32_t AUDIO_RATE = 16000;
+@@ -18,6 +21,9 @@ struct AudioBus {
+   const void* microphone = nullptr;
+   bool txEnabled = false;
+   bool rxEnabled = false;
++  // True only when both channels exist and are initialized. tx!=null
++  // alone is not proof: a partial destroy can leave one handle.
++  bool ready = false;
+   HardwareSerial uart{2};
+ };
+ 
+@@ -26,34 +32,129 @@ inline AudioBus& audioBus() {
+   return bus;
+ }
+ 
+-inline void destroyAudioBus() {
++// Returns false when a channel could not be disabled/deleted; the
++// surviving handle is RETAINED so the next acquire retries destroy
++// instead of leaking the channel in the driver and then failing
++// i2s_new_channel on I2S_NUM_0 forever (speaker first, then mic --
++// the v2.0 on-device failure chain). UART stays open until both
++// channels are gone, so AT setup is never re-sent over a live bus.
++inline void logAudioFailure(const char* step, esp_err_t err);
++inline bool destroyAudioBus() {
+   auto& b = audioBus();
+-  if (b.txEnabled) i2s_channel_disable(b.tx);
+-  if (b.rxEnabled) i2s_channel_disable(b.rx);
++  b.ready = false;
++  // PA off first: a torn-down bus must never leave the amplifier
++  // enabled against a dead I2S line.
++  setAmplifier(false);
++  bool ok = true;
++  if (b.txEnabled && b.tx) {
++    const esp_err_t err = i2s_channel_disable(b.tx);
++    if (err != ESP_OK) { logAudioFailure("i2s_channel_disable(tx)", err); ok = false; }
++    else b.txEnabled = false;
++  }
++  if (b.rxEnabled && b.rx) {
++    const esp_err_t err = i2s_channel_disable(b.rx);
++    if (err != ESP_OK) { logAudioFailure("i2s_channel_disable(rx)", err); ok = false; }
++    else b.rxEnabled = false;
++  }
++  if (!b.txEnabled && b.tx) {
++    const esp_err_t err = i2s_del_channel(b.tx);
++    if (err != ESP_OK) { logAudioFailure("i2s_del_channel(tx)", err); ok = false; }
++    else b.tx = nullptr;
++  }
++  if (!b.rxEnabled && b.rx) {
++    const esp_err_t err = i2s_del_channel(b.rx);
++    if (err != ESP_OK) { logAudioFailure("i2s_del_channel(rx)", err); ok = false; }
++    else b.rx = nullptr;
++  }
++  // Clear ownership too: destroy is also the partial-failure path
++  // in acquireAudio(), and a stale owner pointer (possibly to a
++  // since-freed object) would make every later acquire fail with
++  // "already claimed by another owner".
++  b.speaker = nullptr;
++  b.microphone = nullptr;
++  if (b.tx || b.rx) return false;
+   b.txEnabled = b.rxEnabled = false;
+-  if (b.tx) i2s_del_channel(b.tx);
+-  if (b.rx) i2s_del_channel(b.rx);
+-  b.tx = b.rx = nullptr;
+   b.uart.end();
++  return ok;
++}
++
++inline void logAudioFailure(const char* step, esp_err_t err) {
++  esp_rom_printf("[metalio-audio] %s failed: %s (free internal heap %u)\r\n", step, esp_err_to_name(err),
++                 static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+ }
+ 
+ inline bool acquireAudio(const void* owner, bool input) {
+   auto& b = audioBus();
+   const void*& slot = input ? b.microphone : b.speaker;
+-  if (slot) return slot == owner;
+-  if (!b.tx) {
+-    if (!ensureBooted() || !setAmplifier(false)) return false;
++  if (slot == owner && b.ready && b.tx && b.rx) return true;
++  if (slot && slot != owner) {
++    esp_rom_printf("[metalio-audio] %s already claimed by another owner\r\n", input ? "microphone" : "speaker");
++    return false;
++  }
++  if (slot == owner) {
++    // Same owner but bus not ready: stale claim over a destroyed or
++    // half-torn-down bus. Clear it and fall through to full bring-up
++    // instead of pretending the claim is usable.
++    esp_rom_printf("[metalio-audio] %s stale claim over non-ready bus, rebuilding\r\n",
++                   input ? "microphone" : "speaker");
++    slot = nullptr;
++  }
++  if (!b.ready) {
++    // Inconsistent leftover state (one handle, enabled flags, open
++    // UART): finish the teardown first. If a channel still cannot
++    // be deleted, fail here with its handle retained for the next
++    // retry rather than leaking it and failing i2s_new_channel.
++    if ((b.tx || b.rx) && !destroyAudioBus()) {
++      logAudioFailure("destroy leftover bus", ESP_FAIL);
++      return false;
++    }
++    // The other side's claim cannot survive a bus rebuild.
++    b.speaker = nullptr;
++    b.microphone = nullptr;
++    if (!begin()) { logAudioFailure("board begin", ESP_FAIL); return false; }
++    if (!setAmplifier(false)) { logAudioFailure("amplifier off", ESP_FAIL); return false; }
+     // Vendor InitializeBTAudio/BtDefaultModeTask: UART2, mode 1 supplies clocks.
+     b.uart.begin(115200, SERIAL_8N1, 47, 48);
+-    if (b.uart.print("AT+RX=2\r\n") != 9) { b.uart.end(); return false; }
++    if (b.uart.print("AT+RX=2\r\n") != 9) {
++      setAmplifier(false);
++      b.uart.end();
++      logAudioFailure("AT+RX write", ESP_FAIL);
++      return false;
++    }
+     b.uart.flush();
+     delay(700);
+-    if (b.uart.print("AT+MODE=1\r\n") != 11) { b.uart.end(); return false; }
++    if (b.uart.print("AT+MODE=1\r\n") != 11) {
++      setAmplifier(false);
++      b.uart.end();
++      logAudioFailure("AT+MODE write", ESP_FAIL);
++      return false;
++    }
+     b.uart.flush();
+ 
+     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
+     chan.auto_clear = true;
+-    if (i2s_new_channel(&chan, &b.tx, &b.rx) != ESP_OK) {
++    // DMA sizing is bounded by internal RAM, not by the slack we would
++    // like: one frame is stereo 32-bit = 8 bytes, one DMA buffer may not
++    // exceed 4092 bytes (dma_frame_num <= 511), and the duplex pair
++    // allocates desc*frame*8 bytes per direction in internal DMA RAM.
++    // v1.5 set 16x512: the driver clamps the frame count to 511, so the
++    // pair wanted 16*511*8*2 = ~128 KiB of internal RAM, channel setup
++    // failed, acquireAudio() returned false for every consumer, and all
++    // audio (music, recording, pronunciation, Xiaozhi) died at once.
++    // 8x256 = 128 ms of slack at 16 kHz for 32 KiB duplex total; the
++    // recorder's 4 s PSRAM ring (not DMA depth) absorbs SD write stalls.
++    // v2.2: 4x256 (64 ms, 16 KiB duplex). On device (v2.1 photo) the
++    // Xiaozhi session died at SPK_PLAYPCM with intFree=15876,
++    // intLargest=7156: DMA had allocated, but no contiguous internal
++    // block remained for the 12 KB playback task stack. Halving DMA
++    // returns 16 KiB of internal RAM; 64 ms still covers the 32 ms
++    // playback write chunk and the mic read cadence.
++    chan.dma_desc_num = 4;
++    chan.dma_frame_num = 256;
++    static_assert(256 * 2 * sizeof(int32_t) <= 4092, "I2S DMA buffer exceeds the 4092-byte limit");
++    esp_err_t err = i2s_new_channel(&chan, &b.tx, &b.rx);
++    if (err != ESP_OK) {
++      logAudioFailure("i2s_new_channel", err);
+       destroyAudioBus();
+       return false;
+     }
+@@ -65,11 +166,14 @@ inline bool acquireAudio(const void* owner, bool input) {
+     cfg.gpio_cfg.ws = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.lrclk);
+     cfg.gpio_cfg.dout = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.dout);
+     cfg.gpio_cfg.din = static_cast<gpio_num_t>(BoardConfig::ACTIVE.mic.data);
+-    if (i2s_channel_init_std_mode(b.tx, &cfg) != ESP_OK ||
+-        i2s_channel_init_std_mode(b.rx, &cfg) != ESP_OK) {
++    err = i2s_channel_init_std_mode(b.tx, &cfg);
++    if (err == ESP_OK) err = i2s_channel_init_std_mode(b.rx, &cfg);
++    if (err != ESP_OK) {
++      logAudioFailure("i2s_channel_init_std_mode", err);
+       destroyAudioBus();
+       return false;
+     }
++    b.ready = true;
+   }
+   slot = owner;
+   return true;
+@@ -79,8 +183,13 @@ inline bool startAudio(const void* owner, bool input) {
+   auto& b = audioBus();
+   if ((input ? b.microphone : b.speaker) != owner) return false;
+   bool& enabled = input ? b.rxEnabled : b.txEnabled;
++  if (!b.ready || !(input ? b.rx : b.tx)) return false;
+   if (enabled) return true;
+-  if (i2s_channel_enable(input ? b.rx : b.tx) != ESP_OK) return false;
++  const esp_err_t err = i2s_channel_enable(input ? b.rx : b.tx);
++  if (err != ESP_OK) {
++    logAudioFailure(input ? "i2s_channel_enable(rx)" : "i2s_channel_enable(tx)", err);
++    return false;
++  }
+   enabled = true;
+   return true;
+ }
+@@ -89,7 +198,13 @@ inline void stopAudio(const void* owner, bool input) {
+   auto& b = audioBus();
+   if ((input ? b.microphone : b.speaker) != owner) return;
+   bool& enabled = input ? b.rxEnabled : b.txEnabled;
+-  if (enabled) i2s_channel_disable(input ? b.rx : b.tx);
++  if (enabled && (input ? b.rx : b.tx)) {
++    const esp_err_t err = i2s_channel_disable(input ? b.rx : b.tx);
++    if (err != ESP_OK) {
++      logAudioFailure(input ? "i2s_channel_disable(rx)" : "i2s_channel_disable(tx)", err);
++      return;  // keep enabled=true so destroy retries the disable
++    }
++  }
+   enabled = false;
+ }
+ 
+diff --git a/libs/hardware/BoardConfig/include/MetalioEink4Board.h b/libs/hardware/BoardConfig/include/MetalioEink4Board.h
+index 2158e18..4688630 100644
+--- a/libs/hardware/BoardConfig/include/MetalioEink4Board.h
++++ b/libs/hardware/BoardConfig/include/MetalioEink4Board.h
+@@ -5,6 +5,8 @@
+ #include <driver/gpio.h>
+ #include <esp_rom_sys.h>
+ 
++#include <mutex>
++
+ // Shared Wire owns transaction serialization (endTransmission(false) + requestFrom).
+ // Only the input/setup/shutdown task writes the expander's output shadow.
+ namespace freeink::metalio {
+@@ -13,6 +15,9 @@ constexpr uint8_t CHARGER = 0x6B;
+ constexpr uint16_t MAIN_POWER = 1u << 6;
+ constexpr uint16_t SCREEN_POWER = 1u << 5;
+ constexpr uint16_t PA_POWER = 1u << 4;
++constexpr uint16_t AMP_SELECT = 1u << 1;  // Low selects the ESP32 I2S path to the PA.
++constexpr uint8_t PIN_AMP_SELECT = 1;
++constexpr uint8_t PIN_AMP_ENABLE = 4;
+ constexpr uint16_t TOUCH_RESET = 1u << 9;
+ constexpr uint16_t POWER_PULSE = 1u << 11;
+ constexpr uint16_t USB_MUX_SEL = 1u << 0;  // High selects USB flash/debug, low selects the camera.
+@@ -109,12 +114,34 @@ inline bool write16(uint8_t reg, uint16_t value) {
+   return Wire.endTransmission() == 0;
+ }
+ 
++// The audio playback task toggles the PA through setAmplifier() while the
++// main task owns every other expander write; serialize shadow updates so
++// neither side can resurrect a stale output word.
++inline std::mutex& outputMutex() {
++  static std::mutex mutex;
++  return mutex;
++}
++
+ inline bool setOutput(uint16_t value) {
++  std::lock_guard<std::mutex> lock(outputMutex());
+   if (!write16(2, value)) return false;
+   output = value;
+   return true;
+ }
+ 
++inline bool updateOutput(uint16_t clearMask, uint16_t setMask) {
++  std::lock_guard<std::mutex> lock(outputMutex());
++  const uint16_t value = static_cast<uint16_t>((output & ~clearMask) | setMask);
++  if (value == output) return true;
++  if (!write16(2, value)) return false;
++  output = value;
++  return true;
++}
++
++// Speaker amplifier: AMP_SELECT low routes the ESP32 I2S output to the PA,
++// PA_POWER enables it. Only during playback; see docs/metalio-audio.md.
++inline bool setAmplifier(bool enabled);
++
+ inline bool begin() {
+   if (ready) return true;
+   pinMode(44, OUTPUT);
+@@ -134,6 +161,11 @@ inline bool begin() {
+   return true;
+ }
+ 
++inline bool setAmplifier(bool enabled) {
++  if (!begin()) return false;
++  return updateOutput(static_cast<uint16_t>(AMP_SELECT | PA_POWER), enabled ? PA_POWER : uint16_t{0});
++}
++
+ inline uint8_t buttons() {
+   static uint32_t nextRead = 0;
+   static uint8_t state = 0;
+diff --git a/libs/hardware/InputManager/include/InputManager.h b/libs/hardware/InputManager/include/InputManager.h
+index ed6c840..568a263 100644
+--- a/libs/hardware/InputManager/include/InputManager.h
++++ b/libs/hardware/InputManager/include/InputManager.h
+@@ -68,6 +68,19 @@ class InputManager {
+   // Any button release edge since the previous update().
+   bool wasAnyReleased() const;
+ 
++  // True while a touch contact is down or its IRQ edge has not been serviced
++  // yet. Hosts that sleep-slice their idle loop (main.cpp) must wake for this
++  // exactly as for a button: a tap that lands inside a 50 ms slice otherwise
++  // waits out the whole slice before the release is even sampled, which is
++  // the common reading case (idle > 3 s between page turns). Cheap: no I2C.
++  bool rawTouchActive() const {
++#if FREEINK_DEVICE_METALIO_EINK4
++    if (__atomic_load_n(const_cast<volatile bool*>(&cstIrqPending), __ATOMIC_RELAXED)) return true;
++    if (cstContact.region != freeink::Cst816sRegion::None) return true;
++#endif
++    return touchPressed;
++  }
++
+   // True while a raw state change is still inside the debounce window (the last
+   // raw sample differs from the committed state). A change only commits after
+   // two consecutive matching samples, so hosts that poll slowly (e.g. a
+@@ -590,6 +603,14 @@ class InputManager {
+   // honour. It does NOT help while the panel push holds the loop blocked for
+   // most of a page turn -- that needs the sampling moved off the loop.
+   static constexpr unsigned long TOUCH_SAMPLE_DELAY_MS = 4;  // I2C poll cadence
++#elif FREEINK_DEVICE_METALIO_EINK4
++  // SamOS page-turn latency: the CST816S is IRQ-driven while idle (no idle
++  // polling cost) and this cadence only bounds how stale the last sample is
++  // while a finger is down -- the release/swipe classification sample when
++  // the release IRQ is lost. 8 -> 4 ms halves that quantization (avg 4 -> 2,
++  // worst 8 -> 4 ms) and doubles swipe trajectory density; one 5-byte frame
++  // at 400 kHz costs well under 1 ms, so the shared bus keeps up.
++  static constexpr unsigned long TOUCH_SAMPLE_DELAY_MS = 4;  // I2C poll cadence
+ #else
+   static constexpr unsigned long TOUCH_SAMPLE_DELAY_MS = 8;  // I2C poll cadence
+ #endif
+diff --git a/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h b/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h
+index c558447..12c2b40 100644
+--- a/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h
++++ b/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h
+@@ -1,4 +1,5 @@
+ #pragma once
+ using gpio_num_t=int;
++constexpr int GPIO_NUM_44=44;
+ inline void gpio_hold_dis(int) {}
+ inline void gpio_hold_en(int) {}
+diff --git a/libs/hardware/Microphone/src/Microphone.cpp b/libs/hardware/Microphone/src/Microphone.cpp
+index a086df9..a3d562e 100644
+--- a/libs/hardware/Microphone/src/Microphone.cpp
++++ b/libs/hardware/Microphone/src/Microphone.cpp
+@@ -86,7 +86,7 @@ int Microphone::read(int16_t* dst, size_t maxSamples, uint32_t timeoutMs) {
+     const size_t frames = maxSamples < 32 ? maxSamples : 32;
+     size_t bytes = 0;
+     const esp_err_t err = i2s_channel_read(static_cast<i2s_chan_handle_t>(rxChan_), slots,
+-                                          frames * 2 * sizeof(int32_t), &bytes, timeoutMs);
++                                          frames * 2 * sizeof(int32_t), &bytes, pdMS_TO_TICKS(timeoutMs));
+     if (err != ESP_OK && err != ESP_ERR_TIMEOUT) return -1;
+     const size_t count = bytes / (2 * sizeof(int32_t));
+     for (size_t i = 0; i < count; ++i) dst[i] = metalio::inputSample(slots[i * 2]);
+diff --git a/libs/hardware/SDCardManager/include/SDCardManager.h b/libs/hardware/SDCardManager/include/SDCardManager.h
+index d5988d0..8e863ea 100644
+--- a/libs/hardware/SDCardManager/include/SDCardManager.h
++++ b/libs/hardware/SDCardManager/include/SDCardManager.h
+@@ -112,6 +112,9 @@ class SDCardManager {
+   // from FsBlockDeviceInterface, so the card object IS a block device — no
+   // second driver is needed for the SPI path).
+   FsBlockDeviceInterface* rawBlockDevice();
++  // RICKYOS_VOLUME_ACCESS: the mounted volume, for geometry reads (fatType,
++  // fatStartSector, ...). Caller holds the storage lock.
++  FsVolume& mountedVolume() { return vol(); }
+   // End the FsVolume mount while keeping the block device alive for a raw
+   // USB-MSC owner. The caller must reinitialize the manager (begin()) after the
+   // owner releases the card. Returns null when nothing is mounted.
+diff --git a/libs/network/SecureNet/src/SecureClient.cpp b/libs/network/SecureNet/src/SecureClient.cpp
+index 1b5aaf6..dd7fe04 100644
+--- a/libs/network/SecureNet/src/SecureClient.cpp
++++ b/libs/network/SecureNet/src/SecureClient.cpp
+@@ -89,9 +89,14 @@ int SecureClient::connectWithMethod(const char* host, uint16_t port, void* metho
+ 
+   if (_insecure) {
+     wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_NONE, nullptr);
+-  } else if (_rootCA) {
+-    wolfSSL_CTX_load_verify_buffer(ctx, reinterpret_cast<const unsigned char*>(_rootCA),
+-                                   strlen(_rootCA), WOLFSSL_FILETYPE_PEM);
++  } else {
++    // RICKYOS_VERIFIED_TLS: trust loading must succeed; never fall back to insecure.
++    wolfSSL_CTX_set_verify(ctx, WOLFSSL_VERIFY_PEER, nullptr);
++    if (!_rootCA || wolfSSL_CTX_load_verify_buffer(ctx, reinterpret_cast<const unsigned char*>(_rootCA),
++                                                 strlen(_rootCA), WOLFSSL_FILETYPE_PEM) != WOLFSSL_SUCCESS) {
++      stop();
++      return 0;
++    }
+   }
+   wolfSSL_SetIORecv(ctx, wcRecv);
+   wolfSSL_SetIOSend(ctx, wcSend);
+@@ -103,6 +108,10 @@ int SecureClient::connectWithMethod(const char* host, uint16_t port, void* metho
+     return 0;
+   }
+   _ssl = ssl;
++  if (!_insecure && wolfSSL_check_domain_name(ssl, host) != WOLFSSL_SUCCESS) {
++    stop();
++    return 0;
++  }
+   wolfSSL_SetIOReadCtx(ssl, &_transport);
+   wolfSSL_SetIOWriteCtx(ssl, &_transport);
+   wolfSSL_UseSNI(ssl, WOLFSSL_SNI_HOST_NAME, host, strlen(host));
+diff --git a/libs/ui/FreeInkUI/include/components/keyboard/keyboard.h b/libs/ui/FreeInkUI/include/components/keyboard/keyboard.h
+index 17aa5d6..a6f3e7d 100644
+--- a/libs/ui/FreeInkUI/include/components/keyboard/keyboard.h
++++ b/libs/ui/FreeInkUI/include/components/keyboard/keyboard.h
+@@ -89,6 +89,10 @@ struct KeyboardProps {
+   const char* okLabel = nullptr;
+   const char* shiftLabel = nullptr;
+   const char* modeLabel = nullptr;
++  // Optional label for the KeyKind::Lang script switch. nullptr keeps the
++  // globe glyph; an app whose switch always leads to one known layout
++  // (e.g. Zhuyin) can name it instead.
++  const char* langLabel = nullptr;
+   uint16_t inputMask = InputDefault;
+   int16_t selectedIndex = -1;
+   // Use the body font for primary labels; alternates retain the small font.
+@@ -648,12 +652,14 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
+     if (key.kind == KeyKind::Ok && props.okLabel) bp.label = props.okLabel;
+     if (key.kind == KeyKind::Shift && props.shiftLabel) bp.label = props.shiftLabel;
+     if (key.kind == KeyKind::Mode && props.modeLabel) bp.label = props.modeLabel;
++    if (key.kind == KeyKind::Lang && props.langLabel) bp.label = props.langLabel;
+     bp.action = action;
+     bp.value = key.value;
+     bp.inputMask = props.inputMask;
+     bp.state = state;
+     bp.text = keyText;
+-    if ((key.kind == KeyKind::Shift || key.kind == KeyKind::Mode || key.kind == KeyKind::Ok) &&
++    if ((key.kind == KeyKind::Shift || key.kind == KeyKind::Mode || key.kind == KeyKind::Ok ||
++         (key.kind == KeyKind::Lang && props.langLabel)) &&
+         !textStyleUnset(props.controlText)) {
+       bp.text = props.controlText;
+       bp.text.align = TextAlign::Center;
+@@ -685,7 +691,7 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
+     // the same thing in every language, and the switch key in particular has
+     // no label the table could hold — which layout comes next is the app's
+     // state, not the table's.
+-    if (key.kind == KeyKind::Delete || key.kind == KeyKind::Lang) {
++    if (key.kind == KeyKind::Delete || (key.kind == KeyKind::Lang && !props.langLabel)) {
+       const Paint ink = styles.resolve(frame.stateFor(action, key.value, state)).foreground;
+       const int16_t maxSize = keyRect.height < keyRect.width ? keyRect.height : keyRect.width;
+       if (props.geometry == KeyboardGeometry::Classic) {
+@@ -815,6 +821,7 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
+     if (key.kind == KeyKind::Ok && props.okLabel) bp.label = props.okLabel;
+     if (key.kind == KeyKind::Shift && props.shiftLabel) bp.label = props.shiftLabel;
+     if (key.kind == KeyKind::Mode && props.modeLabel) bp.label = props.modeLabel;
++    if (key.kind == KeyKind::Lang && props.langLabel) bp.label = props.langLabel;
+     bp.action = action;
+     bp.value = key.value;
+     bp.inputMask = props.inputMask;
+@@ -848,7 +855,7 @@ void keyboard(Frame<MaxInteractions>& frame, Rect rect, const KeyboardProps& pro
+     // Delete, Shift, and the script switch use universal glyphs. Symbol-page
+     // Shift keys keep their explicit "#+=" / "123" labels.
+     const bool iconShift = key.kind == KeyKind::Shift && !key.label && !props.shiftLabel;
+-    if (key.kind == KeyKind::Delete || key.kind == KeyKind::Lang || iconShift) {
++    if (key.kind == KeyKind::Delete || (key.kind == KeyKind::Lang && !props.langLabel) || iconShift) {
+       const Paint ink = styles.resolve(frame.stateFor(action, key.value, state)).foreground;
+       const int16_t maxSize = keyRect.height < keyRect.width ? keyRect.height : keyRect.width;
+       const BitmapRef icon = key.kind == KeyKind::Delete
