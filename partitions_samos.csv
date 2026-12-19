@@ -1,0 +1,8 @@
+# SamOS single-slot layout (no OTA): one factory app, updates are whole-image
+# flashes from 0x0. The 0xe000 gap where otadata used to live stays empty;
+# spiffs/coredump keep their upstream offsets.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x5000,
+app,      app,  factory, 0x10000,  0xC80000,
+spiffs,   data, spiffs,  0xC90000, 0x360000,
+coredump, data, coredump,0xFF0000, 0x10000,
