@@ -40,8 +40,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // Quick-setting tiles, in grid order (2 columns): night mode, refresh,
   // orientation, touch. Fixed set — shown on touch boards, absent elsewhere.
   static constexpr int kTileCount = 4;
-#ifdef RICKYOS_PRODUCT
-  // RickyOS: a clock header, a row of round actions that work anywhere, and a
+#ifdef SAMOS_LEGACY_PRODUCT
+  // SamOS: a clock header, a row of round actions that work anywhere, and a
   // reading row (orientation, clean-refresh interval) only over a book, so no
   // control is shown where it has nothing to change.
   enum class Tile : uint8_t { Night, Refresh, Standby, Transfer, Screenshot, Orientation, Clean, PageTurner, Reboot };
@@ -55,7 +55,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   char timeText[12] = {};
   char infoText[80] = {};
   char refreshText[24] = {};
-  void runRickyTile(Tile tile);
+  void runSamTile(Tile tile);
   void cycleCleanRefresh();
   // Reading-row page-turner tile (SamOS): tap connects/pairs the BLE page
   // turner through the existing flow (bleinput::ensureStarted + reconnect to
@@ -70,8 +70,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   BleTileState bleTileState() const;
   void connectPageTurner();
   bool pollPageTurner();  // true when it closed the panel (connected)
-  int rickyPanelHeight() const;
-  void buildRickyPanel(UiScreen& screen);
+  int samPanelHeight() const;
+  void buildSamPanel(UiScreen& screen);
   void roundActionRow(UiScreen& screen, const RoundAction* actions, int count);
 #endif
 

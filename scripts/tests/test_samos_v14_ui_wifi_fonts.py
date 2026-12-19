@@ -85,7 +85,7 @@ class SamOsV14Test(unittest.TestCase):
         self.assertIn("confirmPowerOff();", settings)  # confirmation kept
         zh = read("lib/I18n/translations/chinese-tw.yaml")
         self.assertIn('STR_SAM_POWER_OFF_NOW: "關機"', zh)
-        self.assertIn('STR_RICKY_STANDBY_NOW: "立即待機"', zh)  # panel tile
+        self.assertIn('STR_SAM_STANDBY_NOW: "立即待機"', zh)  # panel tile
         panel = read("src/activities/util/FrontlightPanelActivity.cpp")
         self.assertIn("Tile::Standby", panel)
 

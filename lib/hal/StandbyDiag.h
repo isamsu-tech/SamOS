@@ -1,9 +1,9 @@
 #pragma once
 
-// Standby wake diagnostics, compiled in only with -DRICKYOS_STANDBY_DIAG=1. Light sleep
+// Standby wake diagnostics, compiled in only with -DSAMOS_STANDBY_DIAG=1. Light sleep
 // drops the USB serial link, so lines written around a wake are lost: each note also
 // goes into a ring that is printed again once the device has stayed awake.
-#ifdef RICKYOS_STANDBY_DIAG
+#ifdef SAMOS_STANDBY_DIAG
 #include <Arduino.h>
 #include <Logging.h>
 

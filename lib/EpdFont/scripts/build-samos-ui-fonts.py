@@ -13,7 +13,7 @@ Faces (all SIL OFL 1.1; licence texts in licenses/samos/):
 The default UI face stays the full SamOS Noto Sans TC subset
 (build-samos-cjk-fonts.py). These alternates are UI-only subsets to bound
 flash: every CJK char in the zh-TW UI strings and in src/, the common
-Traditional set (big5_rickyos_chars n chars_3500_common, so book titles /
+Traditional set (big5_samos_chars n chars_3500_common, so book titles /
 file names usually stay in the chosen face), Bopomofo
 (U+3105-312F, U+31A0-31BF), Latin, tone marks, CJK punctuation and
 fullwidth forms. A run containing a glyph outside the subset falls back
@@ -62,7 +62,7 @@ def charset():
         if path.suffix in (".cpp", ".h"):
             union |= set(c for c in path.read_text(encoding="utf-8", errors="ignore")
                          if ord(c) > 0x2FFF)
-    union |= read_chars("big5_rickyos_chars.txt") & read_chars("chars_3500_common.txt")
+    union |= read_chars("big5_samos_chars.txt") & read_chars("chars_3500_common.txt")
     # v3.3: 喵 rendered as the missing-glyph box in the system UI.
     union |= set("喵")
     for lo, hi in RANGES:

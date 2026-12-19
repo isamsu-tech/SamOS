@@ -48,7 +48,7 @@ class HalPowerManager {
 
  public:
   // PowerButtonHeld: woken by the key, which is still down; the caller's own key
-  // handling sees the rest of that press (Read Pico RickyOS).
+  // handling sees the rest of that press (Read Pico SamOS).
   enum class LightSleepWakeReason : uint8_t { Timer, PowerButton, PowerButtonHeld, Failed };
 
 #if BOARD_HAS_PSRAM

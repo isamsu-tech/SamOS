@@ -123,11 +123,11 @@ void AboutActivity::onEnter() {
   // MIT: the notice travels with the firmware (full text: LICENSE, and the install site).
 #ifdef SAMOS_PRODUCT
   rowValues_[ITEM_LICENSE] =
-      "MIT (RickyOS, CrossMux, CrossPoint) · Noto Sans TC/SC: SIL OFL 1.1 · "
+      "MIT (SamOS, CrossMux, CrossPoint) · Noto Sans TC/SC: SIL OFL 1.1 · "
       "Zhuyin lexicon: McBopomofo (MIT) · ZhConvert tables: OpenCC (Apache-2.0) · "
       "MOE Mandarin Dictionary (Concise): CC BY-ND 3.0 TW · ECDICT: MIT · "
       "minimp3: CC0";
-#elif defined(RICKYOS_PRODUCT)
+#elif defined(SAMOS_LEGACY_PRODUCT)
   rowValues_[ITEM_LICENSE] = "MIT (CrossMux, CrossPoint) · Inter font: SIL OFL 1.1";
 #else
   rowValues_[ITEM_LICENSE] = "MIT";

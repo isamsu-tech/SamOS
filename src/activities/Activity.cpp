@@ -60,7 +60,7 @@ MainTabLayout Activity::mainTabLayout() const {
     safe.width = std::max(0, safeRight - safe.x);
     safe.height = std::max(0, safeBottom - safe.y);
   }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   return MainTabs::layout(safe, metrics.topPadding, MainTabs::bottomBarHeight, tabsAtBottom,
                           showStatus ? MainTabs::statusBarHeight : 0);
 #else

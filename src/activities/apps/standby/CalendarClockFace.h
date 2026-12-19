@@ -1,14 +1,14 @@
 #pragma once
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 
 #include <cstdint>
 
 #include "StandbyFace.h"
 
-// RickyOS desk clock for a stand: landscape, the time large on the left with the
+// SamOS desk clock for a stand: landscape, the time large on the left with the
 // battery and date under it, this month's calendar on the right with today marked.
 // Pure B/W, so the minute updates use the quiet B/W waveform instead of redrawing a
-// 16-gray frame (CrossPointSettings::rickyStandbyFace).
+// 16-gray frame (CrossPointSettings::samStandbyFace).
 class CalendarClockFace final : public StandbyFace {
  public:
   void onEnter() override { lastMinute_ = -1; }

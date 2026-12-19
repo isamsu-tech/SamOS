@@ -36,11 +36,11 @@ weread_apikey*.bin
 /device-diagnostics/
 /artifacts/
 /design/
-/docs/rickyos.md
+/docs/samos.md
 /scripts/backup_readpico.py
-/scripts/flash_rickyos_readpico.py
+/scripts/flash_samos_readpico.py
 /scripts/tests/test_backup_readpico.py
-/scripts/tests/test_flash_rickyos_readpico.py
+/scripts/tests/test_flash_samos_readpico.py
 .env
 .env.*
 !.env.example

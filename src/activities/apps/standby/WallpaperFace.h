@@ -1,14 +1,14 @@
 #pragma once
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 
 #include <cstdint>
 #include <string>
 
 #include "StandbyFace.h"
 
-// RickyOS Standby: the user's own picture (chosen on the Apps → Standby page, stored
+// SamOS Standby: the user's own picture (chosen on the Apps → Standby page, stored
 // as /sleep.bmp) or the cover of the book being read, in native 16-gray, or the
-// RickyOS rest screen until there is one, with an optional date or time-and-date
+// SamOS rest screen until there is one, with an optional date or time-and-date
 // corner (CrossPointSettings::standbyOverlay). Fit or fill and the filter are the
 // power-off screen's (sleepScreenCoverMode, sleepScreenCoverFilter), which shows the
 // same picture.

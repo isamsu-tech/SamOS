@@ -1,6 +1,6 @@
 #pragma once
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include <SdCardFontRegistry.h>
 
 #include <array>

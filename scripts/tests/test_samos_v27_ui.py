@@ -93,11 +93,11 @@ int main() {
 
 class StorageIconTest(unittest.TestCase):
     def test_sd_card_icon_replaces_ring(self):
-        page_ui = read('src/components/RickyPageUi.h')
+        page_ui = read('src/components/SamPageUi.h')
         self.assertIn('inline void sdCardIcon(', page_ui)
         self.assertNotIn('usageRing', page_ui)
-        storage = read('src/activities/home/RickyStorageActivity.cpp')
-        self.assertIn('RickyPageUi::sdCardIcon(', storage)
+        storage = read('src/activities/home/SamStorageActivity.cpp')
+        self.assertIn('SamPageUi::sdCardIcon(', storage)
         self.assertNotIn('usageRing', storage)
         # Percentage printed under the icon, not in a ring centre.
         self.assertIn('iconBoxRect.y + iconH + 2', storage)

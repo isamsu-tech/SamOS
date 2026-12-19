@@ -65,11 +65,11 @@ int main() {
  HalMemory::internal.largestBlockBytes=4096;
  assert(transferMemory::allocateBuffer(4096));
 }
-''', defines=('RICKYOS_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1'))
+''', defines=('SAMOS_LEGACY_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1'))
 
     def test_other_targets_and_simulator_keep_normal_allocation(self):
         for defines in ((), ('FREEINK_DEVICE_READPICO=1',),
-                        ('RICKYOS_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1', 'SIMULATOR')):
+                        ('SAMOS_LEGACY_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1', 'SIMULATOR')):
             self.check('''int main() {
  auto a=transferMemory::allocateBuffer(4096);
  assert(a && HalMemory::requests==0);
@@ -91,7 +91,7 @@ int main() {
         self.check('''int main() {
  static_assert(transferMemory::guarded);
  assert(!transferMemory::healthy({4096,100000,0,36},true));
-}''', defines=('RICKYOS_PRODUCT=1', 'SIMULATOR', 'SIMULATOR_DEVICE_READPICO'))
+}''', defines=('SAMOS_LEGACY_PRODUCT=1', 'SIMULATOR', 'SIMULATOR_DEVICE_READPICO'))
 
     def test_actual_service_check_and_periodic_stop(self):
         source = (ROOT / 'src/network/CrossPointWebServer.cpp').read_text()
@@ -122,7 +122,7 @@ int main() {
  HalMemory::internal={32768,100000,2032,8192};
  now=500;server.handle();assert(server.stopped==1 && server.requests==1);
 }
-''', defines=('RICKYOS_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1'))
+''', defines=('SAMOS_LEGACY_PRODUCT=1', 'FREEINK_DEVICE_READPICO=1'))
 
     def test_error_releases_services_without_erasing_credentials_or_restarting(self):
         source = (ROOT / 'src/activities/network/CrossPointWebServerActivity.cpp').read_text()

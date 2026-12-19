@@ -27,7 +27,7 @@ inline constexpr int statusBarHeight =
 #else
     UiHighDpiProfile::enabled ? UiHighDpiProfile::statusHeight : 28;
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // Brand navigation includes a separator, icon, label and breathing room.
 inline constexpr int bottomBarHeight = UiHighDpiProfile::enabled ? 116 : 86;
 // Apps sits in the middle: it is opened more often than Storage.

@@ -7,7 +7,7 @@
 
 #include "CrossPointSettings.h"
 #include "components/themes/BaseTheme.h"
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 #include "components/themes/inx/InxTheme.h"
 #endif
 
@@ -51,7 +51,7 @@ class UITheme {
   static int getProgressBarHeight();
 
  private:
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // One lifetime-owned product theme: no heap churn or Classic fallback on reload.
   InxTheme fixedTheme;
   const ThemeMetrics* currentMetrics = &InxMetrics::values;

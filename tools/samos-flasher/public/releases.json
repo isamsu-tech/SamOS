@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "product": "SamOS",
+  "releases": [
+    {
+      "version": "1.1.5",
+      "approved": true,
+      "hardwareAccepted": true,
+      "mode": "auto-install",
+      "board": "readpico",
+      "chipId": 9,
+      "flashBytes": 16777216,
+      "file": "firmware/SamOS-1.1.5.bin",
+      "bytes": 6029312,
+      "sha256": "1b02cfb6dc3c71093a4d0910061bfeaaee5e362c87f58d01bb57dff5d9536b56",
+      "fullInstall": {
+        "approved": true,
+        "hardwareAccepted": true,
+        "factoryLayouts": [
+          "mindreset-factory-4m-v1"
+        ],
+        "otherSystems": true,
+        "segments": [
+          {
+            "role": "bootloader",
+            "offset": 0,
+            "file": "firmware/SamOS-1.1.5-bootloader.bin",
+            "bytes": 18720,
+            "sha256": "15f88ae11793eddc5b7e1f770fba54b10a6f59809c14d7c51cfbf0db8d2fa3ca"
+          },
+          {
+            "role": "partitions",
+            "offset": 32768,
+            "file": "firmware/SamOS-1.1.5-partitions.bin",
+            "bytes": 3072,
+            "sha256": "bd0f7954aca2ef7d925ee21aaa1f3dc8822d1d6ce5cbbd26a135e5886bfff6ce"
+          },
+          {
+            "role": "boot_app0",
+            "offset": 57344,
+            "file": "firmware/SamOS-1.1.5-boot_app0.bin",
+            "bytes": 8192,
+            "sha256": "f94c5d786a7a8fab06ac5d10e33bf37711a6697636dc037559ea19cc410a17f0"
+          }
+        ]
+      },
+      "notes": [
+        "修复中间键待机与唤醒开关不同步",
+        "关闭中间键快捷操作后，侧键仍可唤醒",
+        "新增 Markdown 排版，支持标题、列表、引用和代码块",
+        "新增 Markdown 表格排版，复杂表格支持纵向显示",
+        "新增六级标题目录，点选跳到对应章节",
+        "优化阅读进度迁移，修复目录跳转停在第一页"
+      ]
+    }
+  ]
+}

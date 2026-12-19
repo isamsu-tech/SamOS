@@ -70,7 +70,7 @@ class StandbyFace {
   // navigation responsive.
   virtual bool wantsGrayscale() const { return false; }
 
-  // Faces that own a native 16-gray picture (the RickyOS wallpaper) draw and
+  // Faces that own a native 16-gray picture (the SamOS wallpaper) draw and
   // commit the whole frame themselves and return true; StandbyActivity then skips
   // its B/W chrome and gray passes. Returning false falls back to render().
   virtual bool renderNative(GfxRenderer& /*renderer*/, const Rect& /*viewport*/) { return false; }

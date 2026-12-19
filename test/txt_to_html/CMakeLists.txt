@@ -38,6 +38,6 @@ add_executable(MarkdownToHtmlTest
 target_include_directories(MarkdownToHtmlTest PRIVATE
   ${REPO_ROOT}/lib/FsHelpers ${REPO_ROOT}/lib/Txt ${REPO_ROOT}/lib/Utf8 ${REPO_ROOT}/lib/Memory
   ${REPO_ROOT}/test/fs_helpers/stubs ${REPO_ROOT}/test/chapter_html_slim_parser/stubs)
-target_compile_definitions(MarkdownToHtmlTest PRIVATE RICKYOS_PRODUCT ENABLE_CHINESE_VERSION)
+target_compile_definitions(MarkdownToHtmlTest PRIVATE SAMOS_LEGACY_PRODUCT ENABLE_CHINESE_VERSION)
 target_link_libraries(MarkdownToHtmlTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(MarkdownToHtmlTest)

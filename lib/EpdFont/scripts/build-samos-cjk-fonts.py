@@ -2,7 +2,7 @@
 """Generate SamOS CJK builtin font headers (8/10/12/16pt).
 
 Charset union: Simplified common (cn_common_chars) + GB2312 level-1 +
-Big5 level-1 common (big5_rickyos_chars) + every CJK char in the ZH_TW UI
+Big5 level-1 common (big5_samos_chars) + every CJK char in the ZH_TW UI
 strings + Bopomofo (U+3105-312F, U+31A0-31BF) and tone marks.
 Glyph source stack: Noto Sans TC Medium first (Taiwan shapes), Noto Sans SC
 Medium as fallback for Simplified-only codepoints TC lacks, and the repo's
@@ -33,7 +33,7 @@ def read_chars(name):
 
 
 def main():
-    union = read_chars("cn_common_chars.txt") | read_chars("gb2312_lv1.txt") | read_chars("big5_rickyos_chars.txt")
+    union = read_chars("cn_common_chars.txt") | read_chars("gb2312_lv1.txt") | read_chars("big5_samos_chars.txt")
     tw = (ROOT / "lib/I18n/translations/chinese-tw.yaml").read_text(encoding="utf-8")
     union |= set(c for c in tw if ord(c) > 0x2FFF)
     union |= set(chr(c) for c in range(0x3105, 0x3130))
