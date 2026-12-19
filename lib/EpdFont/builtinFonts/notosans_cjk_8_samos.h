@@ -3,7 +3,7 @@
  * name: notosans_cjk_8_samos
  * size: 8
  * mode: 2-bit
- * Command used: /home/hatch/workspace/goals/rickyos-on-metalio-e-ink4/hidden_files/work/RickyOS_1/lib/EpdFont/scripts/fontconvert.py notosans_cjk_8_samos 8 /tmp/samos-fonts/notosans-tc-samos.ttf /tmp/samos-fonts/notosans-sc-samos.ttf /tmp/samos-fonts/notosans-ipa-samos.ttf --2bit --additional-intervals 0x0100,0x02FF --additional-intervals 0x0370,0x03FF --additional-intervals 0x0400,0x04FF --additional-intervals 0x3100,0x31BF --additional-intervals 0x4E00,0x9FFF --additional-intervals 0x3000,0x303F --additional-intervals 0xFF00,0xFFEF
+ * Command used: /home/hatch/workspace/goals/samos-on-metalio-e-ink4/hidden_files/work/SamOS_1/lib/EpdFont/scripts/fontconvert.py notosans_cjk_8_samos 8 /tmp/samos-fonts/notosans-tc-samos.ttf /tmp/samos-fonts/notosans-sc-samos.ttf /tmp/samos-fonts/notosans-ipa-samos.ttf --2bit --additional-intervals 0x0100,0x02FF --additional-intervals 0x0370,0x03FF --additional-intervals 0x0400,0x04FF --additional-intervals 0x3100,0x31BF --additional-intervals 0x4E00,0x9FFF --additional-intervals 0x3000,0x303F --additional-intervals 0xFF00,0xFFEF
  */
 #pragma once
 #include "EpdFontData.h"
