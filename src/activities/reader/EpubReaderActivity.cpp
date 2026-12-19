@@ -97,12 +97,12 @@ bool xteinkClassPanel() {
 
 constexpr int PAGE_TURN_RATES[] = {1, 1, 3, 6, 12};
 
-// Body-text weight (RickyOS 字重): a curve over the 0..15 glyph coverage. Index 2 is the
+// Body-text weight (SamOS 字重): a curve over the 0..15 glyph coverage. Index 2 is the
 // font as drawn; the others are gamma 2.0 / 1.4 (lighter edges, thinner strokes), 0.45
 // (darker edges) and 0.65 on a one-pixel spread (readerTextWeightSpread). Layout never changes.
 uint8_t readerTextWeight() {
-#ifdef RICKYOS_PRODUCT
-  return SETTINGS.rickyTextWeight;
+#ifdef SAMOS_LEGACY_PRODUCT
+  return SETTINGS.samTextWeight;
 #else
   return 2;
 #endif
@@ -656,7 +656,7 @@ void EpubReaderActivity::onExit() {
 #if FREEINK_DEVICE_EEGO_A4
   // EEGO uses a single-pass grayscale page; force a clean first frame after exit.
   renderer.requestNextFullRefresh();
-#elif FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
+#elif FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
   // The last page is 16-level; a fast B/W frame over it leaves its gray text behind,
   // and the UI's later refreshes only drive what they change, so the residue stayed and
   // built up. The first UI frame is a full GC16 clean.
@@ -675,7 +675,7 @@ bool EpubReaderActivity::loadBook() {
   // A cached book without its style cache parses every stylesheet once
   // (seconds for books with hundreds of them): same progress treatment.
   const bool cssRebuild =
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       !uncached && SETTINGS.embeddedStyle != 0 &&
       !Storage.exists((loadedEpub->getCachePath() + "/css_rules.cache").c_str());
 #else
@@ -828,7 +828,7 @@ bool EpubReaderActivity::loadBook() {
     }
   }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   uint32_t markdownOffset = 0;
   const auto markdownProgress = Txt::restoreMarkdownProgress(bookPath, epub->getCachePath(), markdownOffset);
   if (markdownProgress == txt_progress::LegacyResult::Failed) {
@@ -1006,14 +1006,14 @@ bool EpubReaderActivity::applyVerticalChangeIfNeeded() {
 }
 #endif
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 namespace {
 // Readers cannot send serial logs, so a failed chapter leaves one line on the card they
 // can copy off: firmware, book, chapter, stage, cause and the heap at that moment.
-constexpr char kRickyErrorLogPath[] = "/rickyos-log.txt";
-constexpr size_t kRickyErrorLogMaxBytes = 32 * 1024;
+constexpr char kSamErrorLogPath[] = "/samos-log.txt";
+constexpr size_t kSamErrorLogMaxBytes = 32 * 1024;
 
-void appendRickyErrorLog(const std::string& bookPath, const int spine, const char* stage, const unsigned error) {
+void appendSamErrorLog(const std::string& bookPath, const int spine, const char* stage, const unsigned error) {
   char line[96];
   const int head = snprintf(
       line, sizeof(line), "%s up=%lus spine=%d stage=%s error=%u free=%u min=%u max=%u book=", CROSSPOINT_VERSION,
@@ -1023,11 +1023,11 @@ void appendRickyErrorLog(const std::string& bookPath, const int spine, const cha
   std::string entry(line, std::min(static_cast<size_t>(head), sizeof(line) - 1));
   entry += bookPath;
   entry += '\n';
-  HalFile file = Storage.open(kRickyErrorLogPath, O_WRONLY | O_CREAT | O_APPEND);
-  if (file && file.isOpen() && file.fileSize() > kRickyErrorLogMaxBytes) {
+  HalFile file = Storage.open(kSamErrorLogPath, O_WRONLY | O_CREAT | O_APPEND);
+  if (file && file.isOpen() && file.fileSize() > kSamErrorLogMaxBytes) {
     file.close();  // keep the card tidy: start over rather than grow without bound
-    Storage.remove(kRickyErrorLogPath);
-    file = Storage.open(kRickyErrorLogPath, O_WRONLY | O_CREAT | O_APPEND);
+    Storage.remove(kSamErrorLogPath);
+    file = Storage.open(kSamErrorLogPath, O_WRONLY | O_CREAT | O_APPEND);
   }
   if (!file || !file.isOpen()) return;
   file.write(reinterpret_cast<const uint8_t*>(entry.data()), entry.size());
@@ -1155,8 +1155,8 @@ bool EpubReaderActivity::handleBuildFailure(const char* stage, const Section::Bu
     failedBuildError_ = error;
     ++buildFailureRetries_;
     if (buildFailureRetries_ > MAX_BUILD_FAILURE_AUTO_RETRIES) buildAutoRetryBlocked_ = true;
-#ifdef RICKYOS_PRODUCT
-    appendRickyErrorLog(epub->getPath(), currentSpineIndex, stage, static_cast<unsigned>(error));
+#ifdef SAMOS_LEGACY_PRODUCT
+    appendSamErrorLog(epub->getPath(), currentSpineIndex, stage, static_cast<unsigned>(error));
 #endif
     LOG_ERR("ERS",
             "Build failed but deferred: spine=%d stage=%s error=%u fallback=%d/%d target=%d retry=%d blocked=%d "
@@ -1186,8 +1186,8 @@ bool EpubReaderActivity::handleBuildFailure(const char* stage, const Section::Bu
   }
   failedBuildSpine_ = retry ? -1 : currentSpineIndex;
   failedBuildError_ = error;
-#ifdef RICKYOS_PRODUCT
-  appendRickyErrorLog(epub->getPath(), currentSpineIndex, stage, static_cast<unsigned>(error));
+#ifdef SAMOS_LEGACY_PRODUCT
+  appendSamErrorLog(epub->getPath(), currentSpineIndex, stage, static_cast<unsigned>(error));
 #endif
   LOG_ERR("ERS", "Build failed: spine=%d stage=%s error=%u retryWithoutCss=%d (free=%u, min=%u, maxAlloc=%u)",
           currentSpineIndex, stage, static_cast<unsigned>(error), retry, static_cast<unsigned>(ESP.getFreeHeap()),
@@ -2845,17 +2845,17 @@ void EpubReaderActivity::renderBook() {
     renderer.clearScreen();
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
-#ifdef RICKYOS_PRODUCT
-    // Say why, with a code readers can quote; the details are in /rickyos-log.txt.
+#ifdef SAMOS_LEGACY_PRODUCT
+    // Say why, with a code readers can quote; the details are in /samos-log.txt.
     switch (failedBuildError_) {
       case Section::BuildError::OutOfMemory:
-        GUI.drawPopup(renderer, tr(STR_RICKY_INDEX_FAILED_MEMORY));
+        GUI.drawPopup(renderer, tr(STR_SAM_INDEX_FAILED_MEMORY));
         return;
       case Section::BuildError::InvalidData:
-        GUI.drawPopup(renderer, tr(STR_RICKY_INDEX_FAILED_DATA));
+        GUI.drawPopup(renderer, tr(STR_SAM_INDEX_FAILED_DATA));
         return;
       case Section::BuildError::Io:
-        GUI.drawPopup(renderer, tr(STR_RICKY_INDEX_FAILED_IO));
+        GUI.drawPopup(renderer, tr(STR_SAM_INDEX_FAILED_IO));
         return;
       default:
         break;
@@ -3253,7 +3253,7 @@ void EpubReaderActivity::renderBook() {
         restoreTargetCandidate = target;
         const bool anchorJump = !pendingAnchor.empty();
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
         // Resuming a partial chapter re-parses it from the top: seconds in a long chapter.
         // When the saved page is already cached, show it now; updateChapterBuild() extends
         // the chapter in the background while the reader is on the page.
@@ -3924,7 +3924,7 @@ bool EpubReaderActivity::saveProgress(int spineIndex, int currentPage, int pageC
   READING_STATS.updateProgress(static_cast<uint8_t>(progressPercent), progressPercent >= 100, chapterTitle,
                                chapterProgress);
   const bool saved = EpubReaderUtils::saveProgress(*epub, spineIndex, currentPage, pageCount, offset);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (saved && markdownProgressPending_) {
     const std::string checkpoint = epub->getCachePath() + "/md-resume-v1.bin";
     if (Storage.remove(checkpoint.c_str())) markdownProgressPending_ = false;
@@ -3946,7 +3946,7 @@ void EpubReaderActivity::rememberCurrentContentOffset() {
 }
 
 #if SAM_READER_PAGE_CACHE
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
 // A page that renders on the native 16-level path: anti-aliased text with no images or
 // only JPEG ones (they decode straight into the frame). Must match use16LevelText.
 bool EpubReaderActivity::nativeGray16Page(const Page& page) const {
@@ -4008,7 +4008,7 @@ ReaderPageCacheKey EpubReaderActivity::pageCacheKey(const int page, const int to
 #endif
 }
 
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 // A 16-level page builds in ~270 ms, so start soon after the turn: at 400 ms readers
 // turning every second never found the next page ready. Input still cancels the build.
 uint32_t EpubReaderActivity::idleRenderDelayMs() const { return pageCacheFailed_ ? 0 : 120; }
@@ -4086,14 +4086,14 @@ void EpubReaderActivity::renderIdle(const uint32_t generation) {
   auto backward = layout;
   --backward.page;
   if (backward.page >= 0 && !section->isBuilding()) build(1, backward);
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
   if (forward.page >= static_cast<int>(section->pageCount) && !cancelled() && !pageCacheFailed_) {
     prefetchNextChapter(layout, generation);
   }
 #endif
 }
 
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
 // On a chapter's last page the forward slot is free: build the next chapter and render
 // its first page into it. Comics put one picture in each chapter, so without this every
 // turn decoded a JPEG in the foreground (~3.5 s); now it happens while the page is read.
@@ -4169,7 +4169,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
     LOG_DBG("ERS", "Page cache: slot %d, page %d cancelled after the load", slot, key.page);
     return false;
   }
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   const bool native16 = nativeGray16Page(*page);
 #else
   constexpr bool native16 = false;
@@ -4223,7 +4223,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
       return false;
     }
   }
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   if (native16 && !pageCache16_[slot]) {
     const size_t frameBytes = renderer.grayscale16FrameBytes();
     if (memory::psramHasHeadroom(frameBytes, frameBytes, 64 * 1024)) {
@@ -4309,7 +4309,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
     return !cancelled();
   };
 
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   if (native16) {
     // One pass into the PSRAM 4bpp frame; the B/W proxy lands in the scratch framebuffer.
     pageCacheIs16_[slot] = false;
@@ -4365,7 +4365,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
           !renderPlane(GfxRenderer::GRAYSCALE_MSB, pageCacheMsb_[slot].get()) || cancelled()) {
     return false;
   } else {
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
     pageCacheIs16_[slot] = false;
 #endif
   }
@@ -4404,7 +4404,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
 
   auto* fcm = renderer.getFontCacheManager();
   const bool pageHasImages = page->hasImages();
-#if defined(RICKYOS_PRODUCT) && FREEINK_DEVICE_READPICO
+#if defined(SAMOS_LEGACY_PRODUCT) && FREEINK_DEVICE_READPICO
   // JPEGs on a 16-level page decode straight into the native frame, so the dithered
   // .pxc cache this predecode builds would be thrown away (it doubled the decode time).
   // nativeGray16Page only exists on Read Pico (16-level panel); Metalio is 4-level.
@@ -4483,12 +4483,12 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const bool grayscaleEnabled = !renderer.isInverted();
   const bool needsTextGrayscale = grayscaleEnabled && SETTINGS.textAntiAliasing;
   // Images write the BW buffer directly; keep them, backgrounds and faux bold on the existing path.
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   const bool use16LevelText = needsTextGrayscale && !pageHasImages && renderer.getGrayscaleLevels() == 16 &&
                               sdFontSystem.readerFaceIsFourBit() && !SETTINGS.readingBackgroundEnabled &&
                               SETTINGS.fakeBold == 0;
 #else
-  // RickyOS: every text face (2-bit downloaded fonts too) and synthetic bold draw straight
+  // SamOS: every text face (2-bit downloaded fonts too) and synthetic bold draw straight
   // into the 16-level frame, and JPEG illustrations decode into it, so anti-aliased pages
   // take the single-render path.
   const bool use16LevelText = needsTextGrayscale && (!pageHasImages || page->imagesAreAllJpeg()) &&
@@ -4672,7 +4672,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     const auto t16Begin = millis();
     if (renderer.beginGrayscale16()) {
       const auto t16Cleared = millis();
-#if FREEINK_DEVICE_READPICO && defined(RICKYOS_PRODUCT)
+#if FREEINK_DEVICE_READPICO && defined(SAMOS_LEGACY_PRODUCT)
       if (pageCacheHit && pageCacheIs16_[pageCacheLiveSlot_] && pageCache16_[pageCacheLiveSlot_]) {
         memcpy(renderer.grayscale16Frame(), pageCache16_[pageCacheLiveSlot_].get(), renderer.grayscale16FrameBytes());
         memcpy(renderer.getFrameBuffer(), pageCacheBase_[pageCacheLiveSlot_].get(), renderer.getBufferSize());
@@ -4690,7 +4690,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
         renderer.cancelGrayscale16();
         return;
       }
-#if defined(RICKYOS_PRODUCT) && !defined(SIMULATOR)
+#if defined(SAMOS_LEGACY_PRODUCT) && !defined(SIMULATOR)
       // Ordinary turns use the held-diagonal text-turn table (unchanged pixels are not
       // driven, so no flash); the page the refresh cycle marks as due cleans with GC16.
       // (The simulator's HAL comes from an external package without this switch.)
@@ -4700,7 +4700,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
       if (renderer.commitGrayscale16()) {
         const auto tEnd = millis();
         LOG_DBG("ERS", "Page render: 16-level text total=%lums", tEnd - t0);
-#if !defined(RICKYOS_PRODUCT) || defined(SIMULATOR)
+#if !defined(SAMOS_LEGACY_PRODUCT) || defined(SIMULATOR)
         pagesUntilFullRefresh = 1;
 #endif
         return;
@@ -5021,11 +5021,11 @@ void EpubReaderActivity::renderStatusBar() const {
 // ---------------------------------------------------------------------------
 
 namespace {
-// Text panel rows. RickyOS adds stroke weight beside the size and anti-aliasing
+// Text panel rows. SamOS adds stroke weight beside the size and anti-aliasing
 // at the end: readers look for them next to the font, not three levels down in Settings.
 constexpr int kTextRowFont = 0;
 constexpr int kTextRowSize = 1;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 constexpr int kTextRowWeight = 2;
 constexpr int kTextRowFirstLayout = 3;
 #else
@@ -5035,14 +5035,14 @@ constexpr int kTextRowSpacing = kTextRowFirstLayout;
 constexpr int kTextRowAlignment = kTextRowFirstLayout + 1;
 constexpr int kTextRowIndent = kTextRowFirstLayout + 2;
 constexpr StrId kTextRowNames[] = {StrId::STR_FONT,         StrId::STR_FONT_SIZE,
-#ifdef RICKYOS_PRODUCT
-                                   StrId::STR_RICKY_WEIGHT,
+#ifdef SAMOS_LEGACY_PRODUCT
+                                   StrId::STR_SAM_WEIGHT,
 #endif
                                    StrId::STR_LINE_SPACING, StrId::STR_PARA_ALIGNMENT, StrId::STR_FIRST_LINE_INDENT,
 #ifdef SAMOS_PRODUCT
                                    StrId::STR_SAM_READING_DIRECTION,
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
                                    StrId::STR_TEXT_AA
 #endif
 };
@@ -5050,17 +5050,17 @@ constexpr StrId kTextRowNames[] = {StrId::STR_FONT,         StrId::STR_FONT_SIZE
 constexpr int kTextRowDirection = kTextRowIndent + 1;
 constexpr StrId kDirectionIds[] = {StrId::STR_SAM_HORIZONTAL_TEXT, StrId::STR_SAM_VERTICAL_TEXT};
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
 constexpr int kTextRowAntiAliasing = kTextRowIndent + 1
 #ifdef SAMOS_PRODUCT
                                      + 1
 #endif
     ;
 // Body-text weight (readerTextWeightCurve); the middle step is the font as drawn.
-constexpr StrId kWeightIds[] = {StrId::STR_RICKY_WEIGHT_THINNEST, StrId::STR_RICKY_WEIGHT_THIN,
-                                StrId::STR_FAKE_BOLD_STANDARD, StrId::STR_RICKY_WEIGHT_BOLD,
-                                StrId::STR_RICKY_WEIGHT_BOLDEST};
-static_assert(std::size(kWeightIds) == CrossPointSettings::RICKY_TEXT_WEIGHT_COUNT, "weight labels");
+constexpr StrId kWeightIds[] = {StrId::STR_SAM_WEIGHT_THINNEST, StrId::STR_SAM_WEIGHT_THIN,
+                                StrId::STR_FAKE_BOLD_STANDARD, StrId::STR_SAM_WEIGHT_BOLD,
+                                StrId::STR_SAM_WEIGHT_BOLDEST};
+static_assert(std::size(kWeightIds) == CrossPointSettings::SAM_TEXT_WEIGHT_COUNT, "weight labels");
 #endif
 constexpr StrId kSpacingIds[] = {StrId::STR_SPACING_20_PERCENT, StrId::STR_SPACING_40_PERCENT,
                                  StrId::STR_SPACING_60_PERCENT, StrId::STR_SPACING_80_PERCENT,
@@ -5252,11 +5252,11 @@ std::string EpubReaderActivity::textRowValue(int row) const {
     case kTextRowDirection:
       return I18N.get(kDirectionIds[SETTINGS.samReaderVertical ? 1 : 0]);
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     case kTextRowAntiAliasing:
       return SETTINGS.textAntiAliasing ? tr(STR_STATE_ON) : tr(STR_STATE_OFF);
     case kTextRowWeight:
-      return I18N.get(kWeightIds[SETTINGS.rickyTextWeight % std::size(kWeightIds)]);
+      return I18N.get(kWeightIds[SETTINGS.samTextWeight % std::size(kWeightIds)]);
 #endif
     default:
       return "";
@@ -5327,11 +5327,11 @@ void EpubReaderActivity::showTextRowPopup(const int row) {
                         });
       break;
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     case kTextRowWeight:
-      overlayPopup.show(StrId::STR_RICKY_WEIGHT, kWeightIds, static_cast<int>(std::size(kWeightIds)),
-                        SETTINGS.rickyTextWeight % std::size(kWeightIds), [this](int idx) {
-                          SETTINGS.rickyTextWeight = static_cast<uint8_t>(idx);
+      overlayPopup.show(StrId::STR_SAM_WEIGHT, kWeightIds, static_cast<int>(std::size(kWeightIds)),
+                        SETTINGS.samTextWeight % std::size(kWeightIds), [this](int idx) {
+                          SETTINGS.samTextWeight = static_cast<uint8_t>(idx);
                           // Weight is drawn, not laid out: redraw the page, no re-pagination.
                           SETTINGS.saveToFile();
                           discardOverlayPage();
@@ -5540,7 +5540,7 @@ void EpubReaderActivity::renderOverlay() {
   // Tap-first: the cursor is only drawn once a button has moved it, so a
   // tapped row does not stay inverted after its action.
   model.selectedIndex = panelCursorShown ? panelIndex : -1;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   if (overlay == Overlay::Contents || overlay == Overlay::Bookmarks) {
     model.segmentLabels[0] = tr(STR_TOOL_CONTENTS);
     model.segmentLabels[1] = tr(STR_BOOKMARKS);
@@ -5571,7 +5571,7 @@ void EpubReaderActivity::renderOverlay() {
     model.itemCount = kTextRowCount;
     model.rowText = [this](int i) { return textRowName(i); };
     model.rowValue = [this](int i) { return textRowValue(i); };
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     model.rowCheckboxContext = this;
     model.rowCheckbox = [](void*, int i, freeink::ui::ListItem& item) {
       if (i == kTextRowAntiAliasing) GUI.setCheckboxRow(item, SETTINGS.textAntiAliasing);
@@ -5755,7 +5755,7 @@ void EpubReaderActivity::handleOverlayInput() {
           requestUpdate();                    // re-render page + Text panel
         });
       }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       else if (panelIndex == kTextRowAntiAliasing) {
         // Same layout either way: only the page's rendering changes, so no re-pagination.
         SETTINGS.textAntiAliasing = SETTINGS.textAntiAliasing ? 0 : 1;
@@ -6100,7 +6100,7 @@ void EpubReaderActivity::buildMoreActions() {
   EpubReaderMenuActivity::buildMenuItems(moreItems, !currentPageFootnotes.empty(), !cachedBookmarks.empty());
   moreItems.erase(std::remove_if(moreItems.begin(), moreItems.end(),
                                  [](const auto& item) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
                                    // Bookmarks live beside the contents (Contents | Bookmarks).
                                    if (item.action == MA::BOOKMARKS || item.action == MA::TOGGLE_BOOKMARK) return true;
 #endif
@@ -6116,7 +6116,7 @@ int EpubReaderActivity::bookmarkRowCount() const {
 
 std::string EpubReaderActivity::bookmarkRowName(const int row) const {
   const int saved = static_cast<int>(cachedBookmarks.size());
-  if (row == 0) return currentPageBookmarked ? tr(STR_RICKY_BOOKMARK_REMOVE) : tr(STR_RICKY_BOOKMARK_ADD);
+  if (row == 0) return currentPageBookmarked ? tr(STR_SAM_BOOKMARK_REMOVE) : tr(STR_SAM_BOOKMARK_ADD);
   if (row >= 1 && row <= saved) {
     const auto& bookmark = cachedBookmarks[row - 1];
     if (!bookmark.name.empty()) return bookmark.name;
@@ -6124,7 +6124,7 @@ std::string EpubReaderActivity::bookmarkRowName(const int row) const {
     return bookmark.summary.empty() ? std::string(tr(STR_UNNAMED))
                                     : BookmarkUtil::sanitizeBookmarkSummary(bookmark.summary);
   }
-  return row == saved + 1 ? tr(STR_RICKY_BOOKMARK_MANAGE) : "";
+  return row == saved + 1 ? tr(STR_SAM_BOOKMARK_MANAGE) : "";
 }
 
 std::string EpubReaderActivity::bookmarkRowValue(const int row) const {

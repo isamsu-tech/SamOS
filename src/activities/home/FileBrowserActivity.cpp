@@ -25,8 +25,8 @@
 #include "fontIds.h"
 #include "util/BookCacheUtils.h"
 #include "util/FileEditUtils.h"
-#ifdef RICKYOS_PRODUCT
-#include "activities/home/RickyStorageActivity.h"
+#ifdef SAMOS_LEGACY_PRODUCT
+#include "activities/home/SamStorageActivity.h"
 #endif
 
 namespace fui = freeink::ui;
@@ -305,7 +305,7 @@ void FileBrowserActivity::loadFiles(const bool forceRescan) {
       std::string_view filename{fileNameBuffer.get()};
       switch (mode) {
         case Mode::Books:
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
           addEntry(std::string(filename), static_cast<uint32_t>(file.fileSize()));
 #else
           if (FsHelpers::hasEpubExtension(filename) || FsHelpers::hasXtcExtension(filename) ||
@@ -1796,8 +1796,8 @@ bool FileBrowserActivity::relocatePathData(const std::string& oldPath, const std
 void FileBrowserActivity::finishEdit(const std::string& returnPath, const int fallbackIndex,
                                      const std::string& selectedEntry) {
   RenderLock lock(*this);
-#ifdef RICKYOS_PRODUCT
-  RickyStorageActivity::invalidateScan();  // files may have arrived or left
+#ifdef SAMOS_LEGACY_PRODUCT
+  SamStorageActivity::invalidateScan();  // files may have arrived or left
 #endif
   basepath = returnPath;
   // Rename/move/delete (and a cancelled move, harmlessly) — the library
@@ -1922,12 +1922,12 @@ void FileBrowserActivity::activateSelected() {
       return;
     }
 #endif
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     if (!FsHelpers::hasEpubExtension(fullPath) && !FsHelpers::hasXtcExtension(fullPath) &&
         !FsHelpers::hasTxtExtension(fullPath) && !FsHelpers::hasMarkdownExtension(fullPath) &&
         !FsHelpers::hasBmpExtension(fullPath) && !FsHelpers::hasPngExtension(fullPath) &&
         !FsHelpers::hasJpgExtension(fullPath)) {
-      showNotice(StrId::STR_RICKY_NO_PREVIEW);
+      showNotice(StrId::STR_SAM_NO_PREVIEW);
       return;
     }
 #endif
@@ -2051,8 +2051,8 @@ bool FileBrowserActivity::handleButtons() {
         setResult(std::move(res));
         finish();
       } else {
-#ifdef RICKYOS_PRODUCT
-        // RickyOS file browsing is a child of Storage. Finish the child instead
+#ifdef SAMOS_LEGACY_PRODUCT
+        // SamOS file browsing is a child of Storage. Finish the child instead
         // of replacing the entire activity stack with Home.
         finish();
 #else
@@ -2296,7 +2296,7 @@ void FileBrowserActivity::drawChrome() {
       : mode == Mode::PickFirmware                          ? std::string(tr(STR_SELECT_FIRMWARE_FILE))
       : mode == Mode::PickPng                               ? std::string(tr(STR_CUSTOM_IMAGE))
       : mode == Mode::PickWallpaper
-          ? std::string(tr(STR_RICKY_SELECT_WALLPAPER))
+          ? std::string(tr(STR_SAM_SELECT_WALLPAPER))
           : ((basepath == "/") ? std::string(tr(STR_SD_CARD)) : basepath.substr(basepath.rfind('/') + 1));
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
   // indicator; the rest of the screen renders through the app.

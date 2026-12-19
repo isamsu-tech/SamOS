@@ -802,7 +802,7 @@ static void renderCharImpl(const GfxRenderer& renderer, GfxRenderer::RenderMode 
         }
       }
     }
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
     else if ((is2Bit || is4Bit) && renderer.isGrayscale16Active()) {
       // 2-bit faces (downloaded .cpfont) and synthetic bold go straight into the 16-level
       // frame as well, so a page is rasterised once instead of once per B/W, LSB and MSB

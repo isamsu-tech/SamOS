@@ -29,15 +29,15 @@ namespace fui = freeink::ui;
 
 enum ReadyRow {
   CHECK_UPDATES_ROW,
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
   NIGHTLY_ROW,
 #endif
   READY_ROW_COUNT,
 };
 
 const char* updateTitle() {
-#ifdef RICKYOS_PRODUCT
-  return tr(STR_RICKYOS_FIRMWARE_UPDATE);
+#ifdef SAMOS_LEGACY_PRODUCT
+  return tr(STR_SAMOS_FIRMWARE_UPDATE);
 #else
   return tr(STR_UPDATE);
 #endif
@@ -99,7 +99,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   requestUpdateAndWait();
 
 #ifdef SIMULATOR
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   {
     RenderLock lock(*this);
     state = State::NoUpdate;
@@ -110,12 +110,12 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   updater.loadSimulatorReleaseNotes();
 #endif
 #else
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   // Certificate validation needs a sane UTC clock. Sync once before TLS, not
   // concurrently with the handshake; never bypass certificate validity.
   if (!halClock.hasValidTime() && !halClock.syncNow()) {
     RenderLock lock(*this);
-    failedDetail = tr(STR_RICKYOS_OTA_CLOCK_REQUIRED);
+    failedDetail = tr(STR_SAMOS_OTA_CLOCK_REQUIRED);
     state = State::Failed;
     requestUpdate();
     return;
@@ -171,7 +171,7 @@ void OtaUpdateActivity::onEnter() {
   app.on(ACTION_INSTALL_UPDATE, &OtaUpdateActivity::onInstallUpdate, this);
   app.setScreen(&OtaUpdateActivity::updateScreen, this);
   state = State::Ready;
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
   selectedChannel = OtaUpdater::Channel::Stable;
 #else
   selectedChannel = SETTINGS.otaNightlyEnabled ? OtaUpdater::Channel::Nightly : OtaUpdater::Channel::Stable;
@@ -186,7 +186,7 @@ void OtaUpdateActivity::activateReadyRow() {
     case CHECK_UPDATES_ROW:
       beginWifiSelection();
       break;
-#ifndef RICKYOS_PRODUCT
+#ifndef SAMOS_LEGACY_PRODUCT
     case NIGHTLY_ROW:
       selectedChannel =
           selectedChannel == OtaUpdater::Channel::Stable ? OtaUpdater::Channel::Nightly : OtaUpdater::Channel::Stable;
@@ -502,7 +502,7 @@ void OtaUpdateActivity::render(RenderLock&&) {
       GUI.drawList(
           renderer, readyList, READY_ROW_COUNT, selectedReadyRow,
           [](const int index) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
             (void)index;
             return std::string(tr(STR_CHECK_UPDATES));
 #else
@@ -511,7 +511,7 @@ void OtaUpdateActivity::render(RenderLock&&) {
           },
           nullptr, nullptr,
           [this](const int index) {
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
             (void)index;
             return std::string();
 #else
@@ -521,9 +521,9 @@ void OtaUpdateActivity::render(RenderLock&&) {
 #endif
           },
           true);
-#ifdef RICKYOS_PRODUCT
+#ifdef SAMOS_LEGACY_PRODUCT
       renderer.drawText(UI_10_FONT_ID, readyList.x, readyList.y + readyList.height + relatedGap,
-                        tr(STR_RICKYOS_OTA_SOURCE));
+                        tr(STR_SAMOS_OTA_SOURCE));
 #else
       if (selectedChannel == OtaUpdater::Channel::Nightly) {
         const int warningTop = readyList.y + readyList.height + relatedGap;
