@@ -360,6 +360,7 @@ struct SdCardFont {
 };
 struct GfxRenderer {
   int syntheticBoldPixels=0, renderMode=0;
+  bool syntheticBoldAllText_=false;
   FontCacheManager* fontCacheManager_=nullptr;
   mutable int warmed=0;
   int getFontAscenderSize(int) const { return 8; }

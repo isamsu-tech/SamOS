@@ -14,7 +14,9 @@
 
 #include <atomic>
 #include <driver/gpio.h>
+#include <esp_pm.h>
 #include <esp_sleep.h>
+#include <esp_wifi.h>
 #include <soc/soc_caps.h>
 
 #include <cassert>
@@ -224,6 +226,97 @@ HalPowerManager::LightSleepWakeReason lightSleepReadPico(const uint32_t seconds)
   }
 }
 #endif  // FREEINK_DEVICE_READPICO
+
+#if FREEINK_DEVICE_METALIO_EINK4
+// Metalio standby light sleep (v3.45 test build, one mechanism only),
+// following the stock firmware (stock-ref power_hw.cc
+// power_hw_light_sleep_once): the ONLY GPIO wake source is the power
+// key on GPIO3, active-low, armed as a level wake
+// (gpio_wakeup_enable + esp_sleep_enable_gpio_wakeup), plus the timer.
+// BOOT (GPIO0) is deliberately not armed. Deliberately NOT in this
+// build, unlike v3.43: no deep-sleep shutdown fallback, no pad hold
+// anywhere (not even the stock EPD RST hold), no WiFi modem-sleep
+// (canStandbyLightSleep only allows sleep with WiFi fully off; modem
+// sleep is the next step after this one is device-verified), no touch
+// sleep. Shutdown stays the v3.44 infinite POWER_PULSE. MAIN/SCREEN
+// rails stay up: dropping MAIN cold-resets the external BT module and
+// its AT mode would need re-init on every wake, which is exactly the
+// headphone path that must not regress; the rail cost is measured by
+// the standby drain test instead of guessed here.
+HalPowerManager::LightSleepWakeReason lightSleepMetalio(const uint32_t seconds) {
+  using LightSleepWakeReason = HalPowerManager::LightSleepWakeReason;
+  constexpr gpio_num_t kPowerPin = GPIO_NUM_3;
+  if (seconds == 0 || BoardConfig::ACTIVE.input.power != 3 || BoardConfig::ACTIVE.input.powerActiveHigh) {
+    LOG_ERR("PWR", "Invalid Metalio light-sleep request: seconds=%u", static_cast<unsigned>(seconds));
+    return LightSleepWakeReason::Failed;
+  }
+  pinMode(kPowerPin, INPUT_PULLUP);
+  if (digitalRead(kPowerPin) == LOW) {
+    // Already down: hand the press to main.cpp's side-key judge (short =
+    // leave Standby, hold = power off) instead of sleeping through it.
+    return LightSleepWakeReason::PowerButtonHeld;
+  }
+
+  // Stock order (power_hw_light_sleep_once): drop every wake source
+  // first, explicitly disarm BOOT, then arm only POWER + timer. A stale
+  // source from an earlier path must not end or corrupt this slice.
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  gpio_wakeup_disable(GPIO_NUM_0);
+  gpio_intr_disable(GPIO_NUM_0);
+  gpio_set_intr_type(GPIO_NUM_0, GPIO_INTR_DISABLE);
+  esp_err_t error = gpio_wakeup_enable(kPowerPin, GPIO_INTR_LOW_LEVEL);
+  if (error == ESP_OK) error = esp_sleep_enable_gpio_wakeup();
+  if (error == ESP_OK) error = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(seconds) * 1000000ULL);
+  esp_sleep_wakeup_cause_t cause = ESP_SLEEP_WAKEUP_UNDEFINED;
+  bool powerLowAtWake = false;
+  const unsigned long sleepStartMs = millis();
+  if (error == ESP_OK) {
+    error = esp_light_sleep_start();
+    // Latch the key level before anything slow: a short press can be
+    // over by the time logging runs (stock does the same).
+    powerLowAtWake = digitalRead(kPowerPin) == LOW;
+    cause = esp_sleep_get_wakeup_cause();
+  }
+  standby_diag::g_lsLastError = static_cast<int32_t>(error);
+  standby_diag::g_lsLastCause = static_cast<int32_t>(cause);
+  standby_diag::g_lsLastDurMs = static_cast<uint32_t>(millis() - sleepStartMs);
+
+  // Cleanup every armed source whatever happened, so a later slice (or
+  // deep sleep) never inherits a stale wake configuration.
+  // v3.46: gpio_wakeup_disable() only clears the wakeup-enable bit; the
+  // LOW_LEVEL interrupt type gpio_wakeup_enable() wrote stays behind
+  // (the generic Xteink path below already clears it, this path did
+  // not). With the GPIO ISR service installed (touch IRQ / EPD BUSY
+  // attachInterrupt) and the sleep code leaving the pin's interrupt
+  // enabled, a later press re-triggers the level interrupt endlessly:
+  // the main loop starves (standby key dead) and holding/repeating the
+  // press trips the idle task watchdog (reboot) -- the v3.43/v3.45
+  // device symptom. Stock never sees it because iot_button is suspended
+  // for standby and reconfigures the pin on resume; SamOS polls the pin
+  // and never reconfigures it, so clear type + enable here explicitly.
+  gpio_wakeup_disable(kPowerPin);
+  gpio_intr_disable(kPowerPin);
+  gpio_set_intr_type(kPowerPin, GPIO_INTR_DISABLE);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+
+  if (error != ESP_OK) {
+    LOG_ERR("PWR", "Metalio light sleep failed: %d", static_cast<int>(error));
+    return LightSleepWakeReason::Failed;
+  }
+  switch (cause) {
+    case ESP_SLEEP_WAKEUP_TIMER:
+      return LightSleepWakeReason::Timer;
+    case ESP_SLEEP_WAKEUP_GPIO:
+      // Still down: main.cpp measures the rest of the press. Already
+      // released: a completed short press, leave Standby.
+      return powerLowAtWake ? LightSleepWakeReason::PowerButtonHeld : LightSleepWakeReason::PowerButton;
+    default:
+      LOG_ERR("PWR", "Unexpected Metalio light-sleep wake cause: %d", static_cast<int>(cause));
+      return LightSleepWakeReason::Failed;
+  }
+}
+#endif  // FREEINK_DEVICE_METALIO_EINK4
 }  // namespace
 
 void HalPowerManager::begin() {
@@ -254,11 +347,21 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   if (normalFreq <= 0) {
     return;  // invalid state
   }
+  // v3.48: while PM automatic light sleep owns the clock (WiFi
+  // standby), manual frequency transitions would fight DFS. The
+  // restore path in setWifiAutoLightSleep(false) clears the flag
+  // before calling back here.
+  if (autoLightSleep_) return;
 
   auto wifiMode = WiFi.getMode();
   if (wifiMode != WIFI_MODE_NULL) {
-    // Wifi is active, force disabling power saving
-    enabled = false;
+    // WiFi active at full radio power (PS_NONE, the SamOS station
+    // default): keep the CPU at normal frequency. In modem sleep
+    // (v3.47 standby, WIFI_PS_MIN_MODEM) the radio only wakes for
+    // DTIM beacons and the association is driver-maintained, so the
+    // idle downclock is allowed -- that pairing is the WiFi standby.
+    wifi_ps_type_t ps = WIFI_PS_NONE;
+    if (esp_wifi_get_ps(&ps) != ESP_OK || ps == WIFI_PS_NONE) enabled = false;
   }
 #if CONFIG_IDF_TARGET_ESP32C3 && FREEINK_CAP_BLE_HID_HOST
   // Manual 10 MHz downclocking bypasses the controller's IDF power locks.
@@ -281,6 +384,72 @@ void HalPowerManager::setPowerSaving(bool enabled) {
   }
 
   xSemaphoreGive(modeMutex);
+#endif
+}
+
+bool HalPowerManager::setWifiAutoLightSleep(const bool enabled) {
+#if FREEINK_DEVICE_METALIO_EINK4 && CONFIG_PM_ENABLE
+  constexpr gpio_num_t kPowerPin = GPIO_NUM_3;
+  if (enabled == autoLightSleep_) return true;
+  if (enabled) {
+    if (BoardConfig::ACTIVE.input.power != 3 || BoardConfig::ACTIVE.input.powerActiveHigh) {
+      LOG_ERR("PWR", "auto light sleep: unexpected power pin config");
+      return false;
+    }
+    // Enter from the normal clock, like the manual light-sleep path:
+    // PM DFS then owns 80-240 MHz and tickless idle gates the CPU
+    // between task wakeups (main loop 50 ms, input/BT polls 10-20 ms)
+    // and WiFi DTIM beacons. The station must already be in
+    // WIFI_PS_MIN_MODEM (caller) or the WiFi driver holds a
+    // NO_LIGHT_SLEEP lock and nothing sleeps.
+    setPowerSaving(false);
+    pinMode(kPowerPin, INPUT_PULLUP);
+    esp_err_t error = gpio_wakeup_enable(kPowerPin, GPIO_INTR_LOW_LEVEL);
+    if (error == ESP_OK) error = esp_sleep_enable_gpio_wakeup();
+    if (error == ESP_OK) {
+      const esp_pm_config_t cfg = {
+          .max_freq_mhz = normalFreq,
+          .min_freq_mhz = LOW_POWER_FREQ,
+          .light_sleep_enable = true,
+      };
+      error = esp_pm_configure(&cfg);
+    }
+    if (error != ESP_OK) {
+      LOG_ERR("PWR", "auto light sleep enable failed: %d", static_cast<int>(error));
+      gpio_wakeup_disable(kPowerPin);
+      gpio_intr_disable(kPowerPin);
+      gpio_set_intr_type(kPowerPin, GPIO_INTR_DISABLE);
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+      return false;
+    }
+    autoLightSleep_ = true;
+    LOG_INF("PWR", "auto light sleep on (PM DFS %d-%d MHz)", LOW_POWER_FREQ, normalFreq);
+    return true;
+  }
+  // Restore: light sleep off first, then clear the GPIO wake state
+  // exactly like the manual path (v3.46: a leftover LOW_LEVEL
+  // interrupt type starves the main loop on the next press), then
+  // hand the clock back to the manual policy at normal frequency.
+  const esp_pm_config_t cfg = {
+      .max_freq_mhz = normalFreq,
+      .min_freq_mhz = normalFreq,
+      .light_sleep_enable = false,
+  };
+  const esp_err_t error = esp_pm_configure(&cfg);
+  gpio_wakeup_disable(kPowerPin);
+  gpio_intr_disable(kPowerPin);
+  gpio_set_intr_type(kPowerPin, GPIO_INTR_DISABLE);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  autoLightSleep_ = false;
+  if (error != ESP_OK) {
+    LOG_ERR("PWR", "auto light sleep disable failed: %d", static_cast<int>(error));
+  }
+  setPowerSaving(false);
+  LOG_INF("PWR", "auto light sleep off");
+  return error == ESP_OK;
+#else
+  (void)enabled;
+  return false;
 #endif
 }
 
@@ -413,6 +582,23 @@ bool HalPowerManager::canStandbyLightSleep(const HalGPIO& gpio) const {
   // Not while main.cpp is still judging a side-key press: sleeping then left the
   // answer (leave Standby) waiting for the next wake.
   return BoardReadPico::ready() && !g_sideKeyBusy.load(std::memory_order_relaxed);
+#elif FREEINK_DEVICE_METALIO_EINK4
+  // v3.45: light sleep alone, reintroduced after v3.44 keys were
+  // device-verified (2026-12-25: standby/power on, long-press off,
+  // repeated presses no reboot). v3.43 broke those keys with two
+  // unverified mechanisms at once (light sleep + deep-sleep shutdown
+  // fallback with pad holds); which one did it is still undecided, so
+  // this build adds back ONLY light sleep: shutdown stays the v3.44
+  // POWER_PULSE, no pad hold is armed anywhere, and manual light
+  // sleep is allowed only with WiFi fully off: IDF does not maintain
+  // a WiFi association across manual esp_light_sleep_start() (that
+  // needs modem sleep + automatic light sleep, and CONFIG_PM_ENABLE
+  // is not compiled into the Arduino libs). v3.47 therefore keeps a
+  // connected station in WIFI_PS_MIN_MODEM with the CPU idle-
+  // downclocked instead of light-sleeping under it (StandbyActivity).
+  // Wake count/reason are drawn on the standby screen for photos.
+  (void)gpio;
+  return WiFi.getMode() == WIFI_MODE_NULL;
 #else
   return gpio.isXteinkDevice() && BoardConfig::ACTIVE.input.power >= 0 && standbyRetention().pin >= 0;
 #endif
@@ -430,6 +616,8 @@ HalPowerManager::LightSleepWakeReason HalPowerManager::lightSleepFor(const uint3
   // but nothing verifies that the CST836U holds INT# quiet while unread; leaving
   // it unarmed matches the verified behaviour instead of guessing.
   return lightSleepReadPico(seconds);
+#elif FREEINK_DEVICE_METALIO_EINK4
+  return lightSleepMetalio(seconds);
 #else
   const int8_t powerPin = BoardConfig::ACTIVE.input.power;
   const StandbyRetention retention = standbyRetention();

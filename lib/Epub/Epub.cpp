@@ -1,6 +1,7 @@
 #include "Epub.h"
 
 #include <FsHelpers.h>
+#include <HalClock.h>
 #include <HalStorage.h>
 #include <JpegToBmpConverter.h>
 #include <Logging.h>
@@ -10,6 +11,8 @@
 #include <Utf8.h>
 #include <ZipFile.h>
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -60,16 +63,16 @@ bool convertCoverFile(const std::string& sourcePath, const CoverImageType type, 
 template <typename JpegConvert, typename PngConvert>
 bool convertExtractedCover(const Epub& epub, const std::string& coverHref, const std::string& outputPath,
                            const char* outputKind, JpegConvert jpegConvert, PngConvert pngConvert) {
-  const bool isJpeg = FsHelpers::hasJpgExtension(coverHref);
-  const std::string tempPath = epub.getCachePath() + (isJpeg ? "/.cover.jpg" : "/.cover.png");
+  const std::string tempPath = epub.getCachePath() + "/.cover.img";
 
   if (!epub.extractItemToFile(coverHref, tempPath)) {
     LOG_ERR("EBP", "Failed to extract cover image for %s", outputKind);
     return false;
   }
   const ScopedCleanup removeTemp{[&tempPath] { Storage.remove(tempPath.c_str()); }};
-  return convertCoverFile(tempPath, isJpeg ? CoverImageType::Jpeg : CoverImageType::Png, outputPath, outputKind,
-                          jpegConvert, pngConvert);
+  // Trust the signature, not the href: manifests legitimately point at
+  // extensionless or misnamed cover images.
+  return convertCoverFile(tempPath, coverImageType(tempPath), outputPath, outputKind, jpegConvert, pngConvert);
 }
 
 template <typename JpegConvert, typename PngConvert>
@@ -77,6 +80,135 @@ bool convertOverrideCover(const Epub& epub, const std::string& outputPath, const
                           JpegConvert jpegConvert, PngConvert pngConvert) {
   const std::string sourcePath = epub.getCoverOverridePath();
   return convertCoverFile(sourcePath, coverImageType(sourcePath), outputPath, outputKind, jpegConvert, pngConvert);
+}
+
+// A cached cover counts only when it has bytes. The legacy failure marker
+// was an empty thumb_<height>.bmp treated as terminal forever; empty files
+// are now deleted so generation retries under the current logic.
+bool coverFileReady(const std::string& path) {
+  HalFile file;
+  if (!Storage.openFileForRead("EBP", path, file)) return false;
+  if (file.fileSize64() > 0) return true;
+  file.close();
+  Storage.remove(path.c_str());
+  return false;
+}
+
+// Versioned failure marker: written only after the current cover logic
+// (OPF re-read + guide/first-spine fallback) still finds nothing usable, so
+// coverless books are not re-parsed on every shelf/home visit. The thumb_
+// prefix keeps it in the source-changed cleanup sweep in load().
+//
+// v3 markers expire instead of blocking forever (v2 was terminal: one
+// transient conversion failure -- OOM, SD hiccup, a cover format the
+// converter then choked on -- hid the cover until the book file changed).
+// Content is "<reason> <epoch>": 'N' = no cover found (retry after 7 days),
+// 'C' = cover found but conversion failed (retry after 1 day, it may have
+// been transient). A legacy .failv2 marker is ignored, so upgrading retries
+// every previously-marked book once. Epoch 0 (clock unset when written)
+// expires as soon as the clock is valid; while the clock stays unset the
+// marker is honoured so coverless books are not re-parsed on every visit.
+std::string coverFailureMarkerPath(const std::string& thumbPath) { return thumbPath + ".failv3"; }
+std::string legacyCoverFailureMarkerPath(const std::string& thumbPath) { return thumbPath + ".failv2"; }
+
+bool coverFailureMarked(const std::string& thumbPath) {
+  HalFile marker;
+  if (!Storage.openFileForRead("EBP", coverFailureMarkerPath(thumbPath), marker)) return false;
+  char buf[32] = {};
+  const int read = marker.read(reinterpret_cast<uint8_t*>(buf), sizeof(buf) - 1);
+  if (read <= 0) return false;  // unreadable/empty marker: retry, rewrite on failure
+  if (!halClock.hasValidTime()) return true;
+  const long long epoch = strtoll(buf + 1, nullptr, 10);
+  const long long now = static_cast<long long>(halClock.nowUtc());
+  if (epoch <= 0 || now < epoch) return false;
+  const long long retryAfterSec = (buf[0] == 'C' ? 1 : 7) * 24 * 60 * 60;
+  return now - epoch < retryAfterSec;
+}
+
+void writeCoverFailureMarker(const std::string& thumbPath, const bool conversionFailed) {
+  Storage.remove(legacyCoverFailureMarkerPath(thumbPath).c_str());
+  HalFile marker;
+  if (!Storage.openFileForWrite("EBP", coverFailureMarkerPath(thumbPath), marker)) return;
+  char buf[32];
+  const long long epoch = halClock.hasValidTime() ? static_cast<long long>(halClock.nowUtc()) : 0;
+  const int len = snprintf(buf, sizeof(buf), "%c %lld", conversionFailed ? 'C' : 'N', epoch);
+  if (len > 0) marker.write(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(len));
+}
+
+void clearCoverFailureMarker(const std::string& thumbPath) {
+  Storage.remove(coverFailureMarkerPath(thumbPath).c_str());
+  Storage.remove(legacyCoverFailureMarkerPath(thumbPath).c_str());
+}
+
+// First JPG/PNG reference in an XHTML page (guide cover page or first spine
+// page), resolved against the page's folder. Only a bounded prefix is read:
+// a first chapter can be megabytes, and its first image is what we want.
+std::string firstImageHrefInPage(const Epub& epub, const std::string& pageHref) {
+  struct PrefixSink final : Print {
+    size_t cap = 256 * 1024;
+    std::string data;
+    size_t write(const uint8_t byte) override { return write(&byte, 1); }
+    size_t write(const uint8_t* buffer, const size_t size) override {
+      const size_t take = std::min(size, cap - data.size());
+      data.append(reinterpret_cast<const char*>(buffer), take);
+      return take;
+    }
+  };
+  PrefixSink sink;
+  if (!epub.readItemContentsToStream(pageHref, sink, 4096, /*allowEarlyStop=*/true) && sink.data.empty()) {
+    return "";
+  }
+  const std::string& html = sink.data;
+
+  std::string pageBase;
+  const auto lastSlash = pageHref.rfind('/');
+  if (lastSlash != std::string::npos) pageBase = pageHref.substr(0, lastSlash + 1);
+
+  struct Pattern {
+    const char* prefix;
+    bool requireImageExtension;  // href= also matches links; src/xlink are images
+  };
+  static constexpr Pattern kPatterns[] = {
+      {"xlink:href=\"", false}, {"xlink:href='", false}, {"src=\"", false},
+      {"src='", false},         {"href=\"", true},        {"href='", true},
+  };
+
+  size_t pos = 0;
+  while (pos < html.size()) {
+    size_t best = std::string::npos;
+    const Pattern* bestPattern = nullptr;
+    for (const Pattern& pattern : kPatterns) {
+      const size_t found = html.find(pattern.prefix, pos);
+      if (found != std::string::npos && (best == std::string::npos || found < best)) {
+        best = found;
+        bestPattern = &pattern;
+      }
+    }
+    if (bestPattern == nullptr) break;
+    const size_t refStart = best + strlen(bestPattern->prefix);
+    const char quote = bestPattern->prefix[strlen(bestPattern->prefix) - 1];
+    const size_t refEnd = html.find(quote, refStart);
+    if (refEnd == std::string::npos) break;
+    pos = refEnd + 1;
+
+    std::string ref = html.substr(refStart, refEnd - refStart);
+    const size_t fragment = ref.find_first_of("#?");
+    if (fragment != std::string::npos) ref.resize(fragment);
+    if (ref.empty() || ref.find("://") != std::string::npos || ref.rfind("data:", 0) == 0) continue;
+    // Cover conversion supports JPG/PNG only; skip GIF/SVG so an unsupported
+    // first image does not block a later supported one. Extensionless
+    // src/xlink refs are accepted and sniffed after extraction.
+    if (bestPattern->requireImageExtension && !FsHelpers::hasPngExtension(ref) && !FsHelpers::hasJpgExtension(ref)) {
+      continue;
+    }
+    if (!bestPattern->requireImageExtension && ref.find('.') != std::string::npos &&
+        !FsHelpers::hasPngExtension(ref) && !FsHelpers::hasJpgExtension(ref)) {
+      continue;
+    }
+    if (ref[0] == '/') return FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(ref.substr(1)));
+    return FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(pageBase + ref));
+  }
+  return "";
 }
 }  // namespace
 
@@ -167,47 +299,48 @@ bool Epub::parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, const 
 
   bookMetadata.coverItemHref = opfParser.coverItemHref;
 
-  // Guide-based cover fallback: if no cover found via metadata/properties,
-  // try extracting the image reference from the guide's cover page XHTML
+  // Cover fallbacks when metadata/properties named no image: a meta cover
+  // wrapper page or direct image path first (the book did declare a cover),
+  // then the guide's cover page, then the first image on the first spine
+  // page (many EPUBs simply open with a full-page cover image and declare
+  // nothing).
+  if (bookMetadata.coverItemHref.empty() && !opfParser.metaCoverPageHref.empty()) {
+    bookMetadata.coverItemHref = firstImageHrefInPage(*this, opfParser.metaCoverPageHref);
+    if (!bookMetadata.coverItemHref.empty()) {
+      LOG_DBG("EBP", "Found cover image from meta cover page: %s", bookMetadata.coverItemHref.c_str());
+    }
+  }
+  if (bookMetadata.coverItemHref.empty() && !opfParser.metaCoverDirectHref.empty()) {
+    bookMetadata.coverItemHref = opfParser.metaCoverDirectHref;
+    LOG_DBG("EBP", "Found cover image from meta cover path: %s", bookMetadata.coverItemHref.c_str());
+  }
   if (bookMetadata.coverItemHref.empty() && !opfParser.guideCoverPageHref.empty()) {
-    LOG_DBG("EBP", "No cover from metadata, trying guide cover page: %s", opfParser.guideCoverPageHref.c_str());
-    size_t coverPageSize;
-    uint8_t* coverPageData = readItemContentsToBytes(opfParser.guideCoverPageHref, &coverPageSize, true);
-    if (coverPageData) {
-      const std::string coverPageHtml(reinterpret_cast<char*>(coverPageData), coverPageSize);
-      free(coverPageData);
-
-      // Determine base path of the cover page for resolving relative image references
-      std::string coverPageBase;
-      const auto lastSlash = opfParser.guideCoverPageHref.rfind('/');
-      if (lastSlash != std::string::npos) {
-        coverPageBase = opfParser.guideCoverPageHref.substr(0, lastSlash + 1);
-      }
-
-      // Search for image references: xlink:href="..." (SVG) and src="..." (img)
-      std::string imageRef;
-      for (const char* pattern : {"xlink:href=\"", "src=\""}) {
-        auto pos = coverPageHtml.find(pattern);
-        while (pos != std::string::npos) {
-          pos += strlen(pattern);
-          const auto endPos = coverPageHtml.find('"', pos);
-          if (endPos != std::string::npos) {
-            const auto ref = std::string_view{coverPageHtml}.substr(pos, endPos - pos);
-            // Cover BMP generation supports JPG/PNG only; skip GIF so an unsupported wrapper image
-            // does not block a later supported cover reference.
-            if (FsHelpers::hasPngExtension(ref) || FsHelpers::hasJpgExtension(ref)) {
-              imageRef = ref;
-              break;
-            }
-          }
-          pos = coverPageHtml.find(pattern, pos);
-        }
-        if (!imageRef.empty()) break;
-      }
-
-      if (!imageRef.empty()) {
-        bookMetadata.coverItemHref = FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(coverPageBase + imageRef));
-        LOG_DBG("EBP", "Found cover image from guide: %s", bookMetadata.coverItemHref.c_str());
+    bookMetadata.coverItemHref = firstImageHrefInPage(*this, opfParser.guideCoverPageHref);
+    if (!bookMetadata.coverItemHref.empty()) {
+      LOG_DBG("EBP", "Found cover image from guide: %s", bookMetadata.coverItemHref.c_str());
+    }
+  }
+  if (bookMetadata.coverItemHref.empty() && !opfParser.firstSpineIdref.empty()) {
+    // The manifest preceded the spine, so resolving the first spine idref
+    // takes a second OPF pass; it runs only for coverless books and keeps
+    // no manifest state in RAM. Cache stays null so spine entries are not
+    // written twice during a first-open build.
+    ContentOpfParser spineParser(getCachePath(), getBasePath(), contentOpfSize, nullptr);
+    spineParser.wantedItemId = opfParser.firstSpineIdref;
+    const bool spineRead =
+        spineParser.setup() &&
+        (sharedZip ? sharedZip->readFileToStream(contentOpfFilePath.c_str(), spineParser, 1024)
+                   : readItemContentsToStream(contentOpfFilePath, spineParser, 1024));
+    if (spineRead && !spineParser.wantedItemHref.empty() &&
+        spineParser.wantedItemHref != opfParser.guideCoverPageHref) {
+      // The first spine item can be the cover image itself, not a page.
+      bookMetadata.coverItemHref =
+          FsHelpers::hasJpgExtension(spineParser.wantedItemHref) ||
+                  FsHelpers::hasPngExtension(spineParser.wantedItemHref)
+              ? spineParser.wantedItemHref
+              : firstImageHrefInPage(*this, spineParser.wantedItemHref);
+      if (!bookMetadata.coverItemHref.empty()) {
+        LOG_DBG("EBP", "Found cover image on first spine page: %s", bookMetadata.coverItemHref.c_str());
       }
     }
   }
@@ -604,7 +737,9 @@ bool Epub::load(const bool buildIfMissing, const bool skipLoadingCss, EpubLoadPr
   // Try to load existing cache first
   if (bookMetadataCache->load()) {
     if (Txt::isTxtOrMd(filepath)) {
-      if (!Txt::validateCache(filepath, cachePath, getCumulativeSpineItemSize(0))) {
+      // Whole-book size (last cumulative), not spine 0's: a chapter-spine
+      // TXT's first spine is only its first chapter.
+      if (!Txt::validateCache(filepath, cachePath, getBookSize())) {
         LOG_DBG("EBP", "TXT/MD cache invalid or outdated: %s", filepath.c_str());
         if (!buildIfMissing) {
           return false;
@@ -943,38 +1078,62 @@ std::string Epub::getCoverBmpPath(bool cropped, bool originalThresholds) const {
   return cachePath + "/" + coverFileName + ".bmp";
 }
 
-bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
-  // Already generated, return true
-  if (Storage.exists(getCoverBmpPath(cropped, originalThresholds).c_str())) {
-    return true;
-  }
-
-  if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
-    LOG_ERR("EBP", "Cannot generate cover BMP, cache not loaded");
-    return false;
-  }
-
-  const auto coverImageHref = bookMetadataCache->coreMetadata.coverItemHref;
-  if (FsHelpers::hasJpgExtension(coverImageHref) || FsHelpers::hasPngExtension(coverImageHref)) {
-    const std::string outputPath = getCoverBmpPath(cropped, originalThresholds);
-    if (convertExtractedCover(
-            *this, coverImageHref, outputPath, cropped ? "cropped cover" : "cover",
-            [cropped, originalThresholds](HalFile& source, HalFile& output) {
-              return JpegToBmpConverter::jpegFileToBmpStream(source, output, cropped, originalThresholds);
-            },
-            [cropped, originalThresholds](HalFile& source, HalFile& output) {
-              return PngToBmpConverter::pngFileToBmpStream(source, output, cropped, originalThresholds);
-            })) {
-      return true;
-    }
-  }
-
+std::string Epub::resolveCoverItemHref(bool* coverSearchComplete) {
+  if (coverSearchComplete) *coverSearchComplete = true;
   if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getCoverBmpPath(cropped, originalThresholds), 0, cropped,
-                                       originalThresholds);
+    // Fresh lookup first: a companion image added (or swapped to another
+    // extension) after the book was indexed must win over the cached href.
+    std::string companionCover = Txt::findCompanionCoverImage(filepath);
+    if (!companionCover.empty()) return companionCover;
+    if (bookMetadataCache && bookMetadataCache->isLoaded()) return bookMetadataCache->coreMetadata.coverItemHref;
+    return "";
+  }
+  if (bookMetadataCache && bookMetadataCache->isLoaded() &&
+      !bookMetadataCache->coreMetadata.coverItemHref.empty()) {
+    return bookMetadataCache->coreMetadata.coverItemHref;
+  }
+  // Empty cached href: re-read the OPF instead of trusting the cache, so
+  // books indexed before the guide/first-spine fallback get another chance.
+  if (!decryptor && !openProtection()) {
+    if (coverSearchComplete) *coverSearchComplete = false;
+    return "";
+  }
+  auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
+  if (!metadata) {
+    LOG_ERR("EBP", "OOM: cover metadata");
+    if (coverSearchComplete) *coverSearchComplete = false;
+    return "";
+  }
+  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false)) {
+    if (coverSearchComplete) *coverSearchComplete = false;
+    return "";
+  }
+  return metadata->coverItemHref;
+}
+
+bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) {
+  const std::string outputPath = getCoverBmpPath(cropped, originalThresholds);
+  if (coverFileReady(outputPath)) return true;
+  setupCacheDir();
+
+  const std::string coverImageHref = resolveCoverItemHref();
+  if (!coverImageHref.empty()) {
+    const bool converted =
+        Txt::isTxtOrMd(filepath)
+            ? Txt::convertCoverImageToBmp(coverImageHref, outputPath, 0, cropped, originalThresholds)
+            : convertExtractedCover(
+                  *this, coverImageHref, outputPath, cropped ? "cropped cover" : "cover",
+                  [cropped, originalThresholds](HalFile& source, HalFile& output) {
+                    return JpegToBmpConverter::jpegFileToBmpStream(source, output, cropped, originalThresholds);
+                  },
+                  [cropped, originalThresholds](HalFile& source, HalFile& output) {
+                    return PngToBmpConverter::pngFileToBmpStream(source, output, cropped, originalThresholds);
+                  });
+    if (converted) return true;
   }
 
-  const std::string outputPath = getCoverBmpPath(cropped, originalThresholds);
+  // No failure marker for the full cover: it is generated rarely (sleep /
+  // carousel), and leaving no empty file keeps every attempt retryable.
   return convertOverrideCover(
       *this, outputPath, cropped ? "cropped cover" : "cover",
       [cropped, originalThresholds](HalFile& source, HalFile& output) {
@@ -988,51 +1147,94 @@ bool Epub::generateCoverBmp(bool cropped, bool originalThresholds) const {
 std::string Epub::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].bmp"; }
 std::string Epub::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
-bool Epub::generateThumbBmp(int height) const {
-  // Already generated, return true
-  if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    return true;
-  }
-
-  if (!bookMetadataCache || !bookMetadataCache->isLoaded()) {
-    LOG_ERR("EBP", "Cannot generate thumb BMP, cache not loaded");
+bool Epub::generateThumbBmp(int height) {
+  if (coverFileReady(getThumbBmpPath(height))) return true;
+  // A current-version failure marker skips the OPF re-read entirely; a new
+  // override or companion image still bypasses it.
+  if (coverFailureMarked(getThumbBmpPath(height)) && !hasCoverOverride() &&
+      !(Txt::isTxtOrMd(filepath) && !Txt::findCompanionCoverImage(filepath).empty())) {
     return false;
   }
-
-  return generateThumbBmpForCover(height, bookMetadataCache->coreMetadata.coverItemHref);
+  setupCacheDir();
+  bool coverSearchComplete = true;
+  const std::string coverImageHref = resolveCoverItemHref(&coverSearchComplete);
+  return generateThumbBmpForCover(height, coverImageHref, coverSearchComplete);
 }
 
 bool Epub::generateThumbBmpFromSource(int height) {
-  if (Storage.exists(getThumbBmpPath(height).c_str())) return true;
-  if (hasCoverOverride()) return generateThumbBmpForCover(height, "");
+  if (coverFileReady(getThumbBmpPath(height))) return true;
+  setupCacheDir();
   if (Txt::isTxtOrMd(filepath)) {
+    // Same-name companion image (book.jpg/png/bmp beside book.txt/.md).
+    // No companion and no override is not marked: adding the image later
+    // must work without clearing the cache.
     std::string companionCover = Txt::findCompanionCoverImage(filepath);
-    if (companionCover.empty()) return false;
-    setupCacheDir();
+    if (companionCover.empty() && !hasCoverOverride()) return false;
     return generateThumbBmpForCover(height, companionCover);
+  }
+  if (coverFailureMarked(getThumbBmpPath(height)) && !hasCoverOverride()) {
+    return false;
+  }
+  // The cover of a protected book is encrypted like everything else; open
+  // the accessor before parsing so guide/first-spine pages can be read.
+  if (!decryptor && !openProtection()) {
+    return generateThumbBmpForCover(height, "", /*coverSearchComplete=*/false);
   }
   // Parser input and metadata outlive parsing but exceed the small task stack budget.
   auto metadata = makeUniqueNoThrow<BookMetadataCache::BookMetadata>();
   auto zip = makeUniqueNoThrow<ZipFile>(filepath);
   if (!metadata || !zip) {
     LOG_ERR("EBP", "OOM: cover metadata");
-    return false;
+    return generateThumbBmpForCover(height, "", /*coverSearchComplete=*/false);
   }
-  if (!zip->open()) {
-    LOG_ERR("EBP", "Could not open EPUB for cover metadata");
-    return false;
+  // Encrypted entries must go through the decryptor, not the raw archive.
+  ZipFile* sharedZip = nullptr;
+  if (!decryptor) {
+    if (!zip->open()) {
+      LOG_ERR("EBP", "Could not open EPUB for cover metadata");
+      return generateThumbBmpForCover(height, "", /*coverSearchComplete=*/false);
+    }
+    sharedZip = zip.get();
   }
-  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, zip.get())) return false;
+  if (!parseContentOpf(*metadata, /*writeSpineEntries=*/false, /*metadataOnly=*/false, sharedZip)) {
+    return generateThumbBmpForCover(height, "", /*coverSearchComplete=*/false);
+  }
   zip.reset();
-  // The cover of a protected book is encrypted like everything else.
-  if (!decryptor && !openProtection()) return false;
-  setupCacheDir();
   return generateThumbBmpForCover(height, metadata->coverItemHref);
 }
 
-bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref) const {
+bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHref, bool coverSearchComplete) const {
   const int targetWidth = height * 3 / 5;
   const std::string outputPath = getThumbBmpPath(height);
+  if (coverFileReady(outputPath)) {
+    clearCoverFailureMarker(outputPath);
+    return true;
+  }
+  const bool txtOrMd = Txt::isTxtOrMd(filepath);
+  const bool failureMarked = coverFailureMarked(outputPath);
+
+  // Internal/companion cover first, override as fallback. A marked failure
+  // skips re-converting the same internal image but still tries a newly
+  // appeared override; TXT/MD companion images are always retried because
+  // the user can replace the file beside the book.
+  if (!coverImageHref.empty() && (txtOrMd || !failureMarked)) {
+    const bool converted =
+        txtOrMd ? Txt::convertCoverImageToBmp(coverImageHref, outputPath, height)
+                : convertExtractedCover(
+                      *this, coverImageHref, outputPath, "thumbnail",
+                      [targetWidth, height](HalFile& source, HalFile& output) {
+                        return JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(source, output, targetWidth,
+                                                                                    height);
+                      },
+                      [targetWidth, height](HalFile& source, HalFile& output) {
+                        return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, output, targetWidth, height);
+                      });
+    if (converted) {
+      clearCoverFailureMarker(outputPath);
+      return true;
+    }
+  }
+
   if (convertOverrideCover(
           *this, outputPath, "thumbnail",
           [targetWidth, height](HalFile& source, HalFile& output) {
@@ -1041,33 +1243,18 @@ bool Epub::generateThumbBmpForCover(int height, const std::string& coverImageHre
           [targetWidth, height](HalFile& source, HalFile& output) {
             return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, output, targetWidth, height);
           })) {
+    clearCoverFailureMarker(outputPath);
     return true;
   }
+
   if (coverImageHref.empty()) {
     LOG_DBG("EBP", "No known cover image for thumbnail");
-    return false;
   }
-
-  if (Txt::isTxtOrMd(filepath)) {
-    return Txt::convertCoverImageToBmp(coverImageHref, getThumbBmpPath(height), height);
-  }
-
-  if (FsHelpers::hasJpgExtension(coverImageHref) || FsHelpers::hasPngExtension(coverImageHref)) {
-    if (convertExtractedCover(
-            *this, coverImageHref, outputPath, "thumbnail",
-            [targetWidth, height](HalFile& source, HalFile& output) {
-              return JpegToBmpConverter::jpegFileTo1BitBmpStreamWithSize(source, output, targetWidth, height);
-            },
-            [targetWidth, height](HalFile& source, HalFile& output) {
-              return PngToBmpConverter::pngFileTo1BitBmpStreamWithSize(source, output, targetWidth, height);
-            })) {
-      return true;
-    }
-  }
-
-  // Write an empty bmp file to avoid generation attempts in the future
-  HalFile thumbBmp;
-  Storage.openFileForWrite("EBP", getThumbBmpPath(height), thumbBmp);
+  // Mark only a completed, unsuccessful search of an EPUB's own cover.
+  // Discovery failures and TXT/MD books stay retryable, and no empty
+  // thumb file is left behind to be mistaken for a terminal marker.
+  if (!txtOrMd && coverSearchComplete) writeCoverFailureMarker(outputPath, !coverImageHref.empty());
+  Storage.remove(outputPath.c_str());
   return false;
 }
 
@@ -1130,6 +1317,11 @@ bool Epub::readItemContentsToStream(const std::string& itemHref, Print& out, con
   }
 
   if (Txt::isTxtOrMd(filepath)) {
+    uint32_t rangeStart = 0;
+    uint32_t rangeEnd = 0;
+    if (Txt::parseSpineRange(itemHref, rangeStart, rangeEnd)) {
+      return Txt::streamTxtRangeToHtml(filepath, out, cachePath, rangeStart, rangeEnd);
+    }
     return Txt::streamTxtToHtml(filepath, out, cachePath);
   }
 
@@ -1202,6 +1394,12 @@ bool Epub::extractItemToFile(const std::string& itemHref, const std::string& des
 
 bool Epub::getItemSize(const std::string& itemHref, size_t* size) const {
   if (Txt::isTxtOrMd(filepath)) {
+    uint32_t rangeStart = 0;
+    uint32_t rangeEnd = 0;
+    if (Txt::parseSpineRange(itemHref, rangeStart, rangeEnd)) {
+      if (size) *size = rangeEnd - rangeStart;
+      return true;
+    }
     HalFile f;
     if (Storage.openFileForRead("EBP", filepath, f)) {
       if (size) *size = f.size();

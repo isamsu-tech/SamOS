@@ -12,6 +12,7 @@
 #include <algorithm>
 
 #include "CrossPointSettings.h"
+#include "NetworkStartup.h"
 #include "OpdsServerStore.h"
 #ifndef SAMOS_LEGACY_PRODUCT
 #include "apps/2048/Game2048Activity.h"
@@ -32,7 +33,10 @@
 #endif
 #ifdef SAMOS_PRODUCT
 #include "apps/dictionary/DictionaryActivity.h"
+#include "BleInput.h"
 #include "sam/SamAudio.h"
+#include "sam/SamRadio.h"
+#include "sam/SamBtAudio.h"
 #include "apps/music/MusicActivity.h"
 #include "apps/pomodoro/PomodoroActivity.h"
 #include "apps/recorder/RecorderActivity.h"
@@ -268,6 +272,43 @@ void ActivityManager::loop() {
   }
 
   if (currentActivity && pendingAction.load() == PendingAction::None) {
+#ifdef SAMOS_LEGACY_PRODUCT
+    // Standby WiFi restore (v3.49): Standby disconnected the station
+    // for light sleep and armed the snapshot SSID; the bounded re-join
+    // starts only once Standby is out of the stack entirely (the alarm
+    // ring over Standby must not rejoin under the rest picture) and
+    // never on the Sleep/Boot screens (shutdown route). Monitoring an
+    // already-started join continues regardless, so its deadline
+    // teardown still runs if Standby is re-entered mid-join.
+    {
+      bool standbyInStack = standbyShowing();
+      for (const auto& activity : stackActivities) {
+        if (activity->name == "Standby") standbyInStack = true;
+      }
+      const bool mayStartRestore =
+          !standbyInStack && currentActivity->name != "Sleep" && currentActivity->name != "Boot";
+      // A network page opened inside the restore window owns the radio
+      // join now; cancel so the restore deadline cannot tear its join
+      // down. Radio counts only while a stream is actually live, so
+      // local music playback keeps the bounded restore.
+      const std::string& currentName = currentActivity->name;
+      bool radioOwnsWifi = false;
+#ifdef SAMOS_PRODUCT
+      const auto radioState = sam::SamRadio::instance().state();
+      radioOwnsWifi = radioState == sam::RadioState::Connecting || radioState == sam::RadioState::Buffering ||
+                      radioState == sam::RadioState::Playing;
+#endif
+      if (radioOwnsWifi || currentName == "WifiSelection" || currentName == "NetworkModeSelection" ||
+          currentName == "CrossPointWebServer" || currentName == "CalibreConnect" ||
+          currentName == "SamWebDavSync" || currentName == "Xiaozhi" || currentName == "KOReaderSync" ||
+          currentName == "ClockSync" || currentName == "FontDownload" || currentName == "DictionaryDownload" ||
+          currentName == "OtaUpdate" || currentName == "WallpaperDownload") {
+        NetworkStartup::cancelStandbyWifiRestore();
+      } else {
+        NetworkStartup::pumpStandbyWifiRestore(renderer, mayStartRestore);
+      }
+    }
+#endif
 #ifdef SAMOS_PRODUCT
     // Daily alarm: checked every main-loop pass while awake. The ring
     // screen is pushed over the current activity (reader, standby, home)
@@ -648,7 +689,11 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
   }
 }
 
-void ActivityManager::goToFileTransfer() { replaceActivityWith<CrossPointWebServerActivity>(); }
+void ActivityManager::goToFileTransfer() { goToFileTransfer(/*wifiOrHotspotOnly=*/false); }
+
+void ActivityManager::goToFileTransfer(const bool wifiOrHotspotOnly) {
+  replaceActivityWith<CrossPointWebServerActivity>(/*startInJoinNetwork=*/false, wifiOrHotspotOnly);
+}
 
 void ActivityManager::goToJoinNetwork() {
   // Post heap-defrag reboot: enter the web-server activity straight in Join
@@ -838,6 +883,13 @@ void ActivityManager::pushMusicFile(std::string path) {
   }
   pushActivity(std::move(activity));
 }
+void ActivityManager::pushMusic() {
+  // Empty initialPath + autoPlay=false: MusicActivity neither starts nor
+  // restarts a track on entry, so a track already playing (or paused)
+  // carries on untouched; returnToCaller makes Back pop back to the
+  // reader underneath instead of replacing it via Apps.
+  pushMusicFile(std::string{});
+}
 void ActivityManager::goToRecorder(bool autoRecord) { replaceActivityWith<RecorderActivity>(autoRecord); }
 #endif
 
@@ -903,10 +955,14 @@ void ActivityManager::closeStandby(const bool wakeToHome) {
   // Only the reader itself qualifies, by name like the control-center
   // overReader check: a dialog/panel pushed over the book (slider,
   // FrontlightPanel) draws over the framebuffer underneath, which Standby
-  // owns now, so those keep the Home wake below.
+  // owns now, so those keep the Home wake below. Music qualifies too
+  // (v3.38 user report: standby over the music page woke on Home):
+  // its render() redraws the whole page once the partial-progress
+  // flags are cleared in onReturnFromPushedActivity().
   if (!wakeToHome && !stackActivities.empty() &&
-      (stackActivities.back()->name == "EpubReader" || stackActivities.back()->name == "XtcReader")) {
-    LOG_DBG("ACT", "Wake from Standby back to reader");
+      (stackActivities.back()->name == "EpubReader" || stackActivities.back()->name == "XtcReader" ||
+       stackActivities.back()->name == "Music")) {
+    LOG_DBG("ACT", "Wake from Standby back to %s", stackActivities.back()->name.c_str());
     popActivity();
     return;
   }
@@ -973,6 +1029,55 @@ bool ActivityManager::preventAutoSleep() const {
 #endif
   return currentActivity && currentActivity->preventAutoSleep();
 }
+
+#ifdef SAMOS_LEGACY_PRODUCT
+bool ActivityManager::standbyLightSleepBlocked() const {
+#ifdef SAMOS_PRODUCT
+  // Music/radio playback and recording keep running under Standby by
+  // design (wake retains the music page); light sleep would stall the
+  // I2S/DMA feed and the radio worker, so those standbys stay awake.
+  if (sam::SamAudio::instance().busyForSleep()) return true;
+  // Radio Error is terminal (worker exited); only a live stream blocks.
+  const auto radioState = sam::SamRadio::instance().state();
+  if (radioState == sam::RadioState::Connecting || radioState == sam::RadioState::Buffering ||
+      radioState == sam::RadioState::Playing) {
+    return true;
+  }
+  if (sam::alarmRinging()) return true;
+#endif
+  // A connected page turner would be dropped by controller sleep and
+  // its reconnect is the turner's choice, not ours; stay awake while
+  // it is connected. Scanning-not-connected may sleep: the lifecycle
+  // in main.cpp re-checks on wake.
+  if (bleinput::isConnected()) return true;
+  // Anything under Standby that asked not to auto-sleep (Xiaozhi
+  // session, web server/hotspot, Pomodoro running, pairing view,
+  // file copy, USB drive...) keeps the device awake the same way.
+  for (const auto& activity : stackActivities) {
+    if (activity->preventAutoSleep()) return true;
+  }
+  return false;
+}
+bool ActivityManager::standbyAwakeBudgetExempt() const {
+#ifdef SAMOS_PRODUCT
+  if (sam::SamAudio::instance().busyForSleep()) return true;
+  const auto radioState = sam::SamRadio::instance().state();
+  if (radioState == sam::RadioState::Connecting || radioState == sam::RadioState::Buffering ||
+      radioState == sam::RadioState::Playing) {
+    return true;
+  }
+  if (sam::alarmRinging()) return true;
+#endif
+  for (const auto& activity : stackActivities) {
+    if (!activity->preventAutoSleep()) continue;
+    if (activity->name == "Xiaozhi" || activity->name == "CrossPointWebServer" ||
+        activity->name == "Pomodoro" || activity->name == "UsbDrive") {
+      return true;
+    }
+  }
+  return false;
+}
+#endif
 
 bool ActivityManager::requiresExclusiveStorageLoop() const {
   return currentActivity && currentActivity->requiresExclusiveStorageLoop();

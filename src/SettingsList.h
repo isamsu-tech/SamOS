@@ -292,11 +292,12 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
         // there by reorganizeSamSettings), first layer, no sub-page.
         // SettingsActivity applies family/size live via sam::applyUiFont().
         SettingInfo::Enum(StrId::STR_SAM_UI_FONT_FAMILY, &CrossPointSettings::samUiFontFamily,
-                          {StrId::STR_SAM_UI_FONT_SANS, StrId::STR_SAM_UI_FONT_SERIF, StrId::STR_SAM_UI_FONT_WENKAI},
+                          {StrId::STR_SAM_UI_FONT_SANS, StrId::STR_SAM_UI_FONT_SERIF, StrId::STR_SAM_UI_FONT_IANSUI},
                           "samUiFontFamily", StrId::STR_CAT_DISPLAY),
         SettingInfo::Enum(StrId::STR_SAM_UI_FONT_SIZE, &CrossPointSettings::samUiFontSize,
-                          {StrId::STR_SAM_UI_FONT_SMALL, StrId::STR_SAM_UI_FONT_MEDIUM, StrId::STR_SAM_UI_FONT_LARGE,
-                           StrId::STR_SAM_UI_FONT_XLARGE},
+                          {StrId::STR_SAM_UI_FONT_SMALL, StrId::STR_SAM_UI_FONT_MEDIUM,
+                           StrId::STR_SAM_UI_FONT_NORMAL, StrId::STR_SAM_UI_FONT_LARGE,
+                           StrId::STR_SAM_UI_FONT_BIGGER, StrId::STR_SAM_UI_FONT_XLARGE},
                           "samUiFontSize", StrId::STR_CAT_DISPLAY),
         SettingInfo::Enum(StrId::STR_SAM_AUTO_OFF, &CrossPointSettings::samAutoOffIndex,
                           {StrId::STR_SAM_NEVER,   StrId::STR_SAM_HOURS_1, StrId::STR_SAM_HOURS_2,
@@ -315,12 +316,11 @@ inline const std::vector<SettingInfo>& getBaseSettingsList() {
         // this entry is always replaced by buildFontSizeSetting() below. It only
         // fixes the setting's position in the Reader category.
         SettingInfo::Enum(StrId::STR_FONT_SIZE, nullptr, {}, "fontSize", StrId::STR_CAT_READER).withTextSettings(),
-        SettingInfo::Enum(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacing,
-                          {StrId::STR_SPACING_20_PERCENT, StrId::STR_SPACING_40_PERCENT,
-                           StrId::STR_SPACING_60_PERCENT, StrId::STR_SPACING_80_PERCENT,
-                           StrId::STR_SPACING_100_PERCENT},
-                          "lineSpacing",
-                          StrId::STR_CAT_READER)
+        // Free percent 0..160 (v3.40); edited in TextSettings via
+        // slider / number input. Persistence only here.
+        SettingInfo::Value(StrId::STR_LINE_SPACING, &CrossPointSettings::lineSpacing,
+                           {CrossPointSettings::LINE_SPACING_MIN, CrossPointSettings::LINE_SPACING_MAX, 1},
+                           "lineSpacing", StrId::STR_CAT_READER)
             .withTextSettings(),
         SettingInfo::Value(StrId::STR_WORD_SPACING, &CrossPointSettings::wordSpacing,
                            {CrossPointSettings::WORD_SPACING_MIN, CrossPointSettings::WORD_SPACING_MAX,

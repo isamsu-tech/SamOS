@@ -11,6 +11,7 @@
 #include "KeyboardLayoutSet.h"
 #ifdef SAMOS_PRODUCT
 #include "sam/SamData.h"
+#include "sam/SamUiFont.h"
 #endif
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
@@ -185,6 +186,7 @@ void KeyboardEntryActivity::onEnter() {
 
 void KeyboardEntryActivity::onExit() {
 #ifdef SAMOS_PRODUCT
+  zhuyin_set_renderable_check(nullptr, nullptr);
   // Return the lexicon's PSRAM (~4 MB) to the reader between fields.
   zhuyin_release_dictionary();
 #endif
@@ -1230,6 +1232,13 @@ constexpr int16_t SAM_CANDIDATE_NEXT = 3203;
 constexpr int16_t SAM_PUNCT_BASE = 3300;
 const char* const SAM_PUNCT[] = {"，", "。", "？", "！", "、", "：", "「", "」"};
 constexpr int SAM_PUNCT_COUNT = sizeof(SAM_PUNCT) / sizeof(SAM_PUNCT[0]);
+
+// Candidate labels draw with UI_12 (FONT_BODY); a candidate the UI font
+// chain cannot draw would show as a box, so the engine sorts those behind
+// every readable candidate instead of letting them occupy the front row.
+bool samCandidateRenderable(void* ctx, const char* text, const size_t len) {
+  return sam::uiTextRenderable(*static_cast<GfxRenderer*>(ctx), text, len);
+}
 }  // namespace
 
 void KeyboardEntryActivity::samEnterZhuyin() {
@@ -1249,6 +1258,9 @@ void KeyboardEntryActivity::samRefreshCandidates(const size_t skip) {
   samCandidateCount = 0;
   candidateHasMore = false;
   if (compositionLen > 0) {
+    // Re-register per refresh so a system font family/size change is
+    // reflected in which candidates count as boxes.
+    zhuyin_set_renderable_check(&samCandidateRenderable, &renderer);
     if (zhuyin_candidates(composition, compositionLen, skip, &zhuyinResult)) {
       const int take = std::min<int>(kSamCandidatesPerPage, static_cast<int>(zhuyinResult.count));
       for (int i = 0; i < take; ++i) {

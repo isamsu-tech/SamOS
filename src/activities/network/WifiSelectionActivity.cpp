@@ -12,6 +12,7 @@
 #endif
 
 #include <algorithm>
+#include <iterator>
 
 #include "CrossPointSettings.h"
 #include "MappedInputManager.h"
@@ -151,14 +152,18 @@ void WifiSelectionActivity::onPromptEvent(const fui::ActionEvent& event, void* u
 
 void WifiSelectionActivity::onEnter() {
   Activity::onEnter();
+  enterTime = millis();
   NetworkStartup::logMemory("WifiSelectionActivity enter");
   NetworkStartup::prepare(renderer);
 
-  // Load saved WiFi credentials - SD card operations need lock as we use SPI
-  // for both
+  // Saved WiFi credentials: boot already loaded wifi.json and every mutation
+  // (picker, web server) goes through the store's in-memory copy, so this is
+  // a no-op after the first load instead of an SD read + JSON parse on every
+  // entry (SamOS v3.6: sync auto-connect felt slow). SD operations need the
+  // lock as we use SPI for both.
   {
     RenderLock lock(*this);
-    WIFI_STORE.loadFromFile();
+    WIFI_STORE.ensureLoaded();
   }
 
   // Reset state
@@ -169,6 +174,9 @@ void WifiSelectionActivity::onEnter() {
   realNetworkCount = 0;
   state = WifiSelectionState::SCANNING;
   selectedSSID.clear();
+  selectedBssid = {};
+  selectedChannel = 0;
+  directApAttempt = false;
   connectedIP.clear();
   connectionError.clear();
   enteredPassword.clear();
@@ -178,6 +186,28 @@ void WifiSelectionActivity::onEnter() {
   autoConnecting = false;
   manualNetworkListRequested = false;
   autoAttemptedSsids.clear();
+
+#ifdef SAMOS_PRODUCT
+  // v3.9: an auto-connect entry (Home/panel Wi-Fi tile, Settings, sync,
+  // ...) that finds the station already joined completes immediately
+  // instead of disconnecting to re-join the last network or parking on
+  // the scan list until the user backs out by hand. A manual entry
+  // (allowAutoConnect=false, e.g. picking/forgetting a network on
+  // purpose) still shows the list. Joining from this page already
+  // completed on its own (checkConnectionStatus -> onComplete), so with
+  // this the page never needs a manual exit once connected.
+  if (allowAutoConnect && WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+    selectedSSID = WiFi.SSID().c_str();
+    const IPAddress ip = WiFi.localIP();
+    char ipStr[16];
+    snprintf(ipStr, sizeof(ipStr), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
+    connectedIP = ipStr;
+    LOG_INF("WIFI", "Already connected to %s, returning immediately", selectedSSID.c_str());
+    onComplete(true);
+    return;
+  }
+#endif
+
   const size_t savedCredentialCount = WIFI_STORE.getCredentialCount();
   autoAttemptedSsids.reserve(savedCredentialCount);
 
@@ -275,10 +305,20 @@ void WifiSelectionActivity::startWifiScan(const bool autoScan) {
     return;
   }
   WiFi.disconnect();
-  delay(100);
+  // No settle delay: disconnect() with the radio left on is synchronous
+  // (esp_wifi_disconnect), and the old delay(100) here plus the one in
+  // attemptConnection() added a fixed 100-200 ms to every join/scan.
 
-  // Start async scan
-  if (WiFi.scanNetworks(true) == WIFI_SCAN_FAILED) {
+  // Start async scan. The Arduino default dwells up to 300 ms per
+  // channel; an auto scan only needs to find a saved network, and an
+  // active probe is answered well inside 150 ms, so cap the dwell
+  // there (roughly halving the worst-case all-channel scan). A manual
+  // scan keeps the full dwell so weak networks still list reliably.
+  scanStartTime = millis();
+  const uint32_t maxMsPerChannel = autoScan ? 150 : 300;
+  LOG_INF("WIFI", "Scan start (auto=%d, max %lu ms/channel, %lu ms since enter)", autoScan ? 1 : 0,
+          static_cast<unsigned long>(maxMsPerChannel), static_cast<unsigned long>(scanStartTime - enterTime));
+  if (WiFi.scanNetworks(true, false, false, maxMsPerChannel) == WIFI_SCAN_FAILED) {
     LOG_ERR("WIFI", "Could not start scan");
     showNetworkError();
   }
@@ -321,10 +361,14 @@ void WifiSelectionActivity::processWifiScanResults() {
       network.rssi = rssi;
       network.isEncrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
       network.hasSavedPassword = WIFI_STORE.hasSavedCredential(network.ssid);
+      WiFi.BSSID(i, network.bssid.data());
+      network.channel = WiFi.channel(i);
       networks.push_back(std::move(network));
     } else if (rssi > it->rssi) {
       it->rssi = rssi;
       it->isEncrypted = (WiFi.encryptionType(i) != WIFI_AUTH_OPEN);
+      WiFi.BSSID(i, it->bssid.data());
+      it->channel = WiFi.channel(i);
     }
   }
 
@@ -337,6 +381,9 @@ void WifiSelectionActivity::processWifiScanResults() {
   });
 
   realNetworkCount = networks.size();
+  LOG_INF("WIFI", "Scan done in %lu ms: %d APs, %zu SSIDs (auto=%d)",
+          static_cast<unsigned long>(millis() - scanStartTime), scanResult, realNetworkCount,
+          autoConnecting ? 1 : 0);
   appendHiddenNetworkEntry();
   rebuildNetworkRowItems();
 
@@ -400,6 +447,10 @@ void WifiSelectionActivity::selectNetwork(const int index) {
 
   selectedSSID = network.ssid;
   selectedRequiresPassword = network.isEncrypted;
+  // The scan already found the strongest AP for this SSID; associate
+  // with it directly instead of scanning channels again in begin().
+  selectedBssid = network.bssid;
+  selectedChannel = network.channel;
   usedSavedPassword = false;
   enteredPassword.clear();
   autoConnecting = false;
@@ -441,6 +492,8 @@ void WifiSelectionActivity::promptPasswordEntry() {
 
 void WifiSelectionActivity::promptHiddenSsid() {
   selectedSSID.clear();
+  selectedBssid = {};
+  selectedChannel = 0;
   selectedRequiresPassword = true;  // Hidden networks are usually encrypted; empty password still joins open APs
   usedSavedPassword = false;
   enteredPassword.clear();
@@ -467,16 +520,31 @@ bool WifiSelectionActivity::hasAttemptedAutoSsid(const std::string& ssid) const 
   return std::find(autoAttemptedSsids.begin(), autoAttemptedSsids.end(), ssid) != autoAttemptedSsids.end();
 }
 
-bool WifiSelectionActivity::tryAutoConnectCredential(const WifiCredential& cred) {
+bool WifiSelectionActivity::tryAutoConnectCredential(const WifiCredential& cred,
+                                                      const std::array<uint8_t, 6>* apBssid, const int32_t apChannel) {
   if (hasAttemptedAutoSsid(cred.ssid)) {
     return false;
   }
 
-  LOG_DBG("WIFI", "Attempting saved network: %s", cred.ssid.c_str());
   autoAttemptedSsids.push_back(cred.ssid);
   selectedSSID = cred.ssid;
   enteredPassword = cred.password;
   selectedRequiresPassword = !cred.password.empty();
+  // Fresh scan AP info wins over the stored hint; with neither, the
+  // join scans for the SSID (fast scan) and records the AP it lands on.
+  if (apBssid && apChannel > 0) {
+    selectedBssid = *apBssid;
+    selectedChannel = apChannel;
+  } else if (cred.hasApInfo()) {
+    selectedBssid = cred.bssid;
+    selectedChannel = cred.channel;
+  } else {
+    selectedBssid = {};
+    selectedChannel = 0;
+  }
+  LOG_INF("WIFI", "Attempting saved network: %s (path=%s, channel=%ld, %lu ms since enter)", cred.ssid.c_str(),
+          selectedChannel > 0 ? "direct-bssid" : "ssid-fast-scan", static_cast<long>(selectedChannel),
+          static_cast<unsigned long>(millis() - enterTime));
   usedSavedPassword = true;
   autoConnecting = true;
   manualNetworkListRequested = false;
@@ -492,16 +560,34 @@ bool WifiSelectionActivity::tryNextSavedNetworkFromScan() {
     }
 
     const auto cred = WIFI_STORE.findCredential(network.ssid);
-    if (cred && tryAutoConnectCredential(*cred)) {
+    if (cred && tryAutoConnectCredential(*cred, &network.bssid, network.channel)) {
       return true;
     }
   }
   return false;
 }
 
-void WifiSelectionActivity::handleAutoConnectFailure() {
-  LOG_DBG("WIFI", "Saved network failed: %s", selectedSSID.c_str());
+void WifiSelectionActivity::handleAutoConnectFailure(const bool staleApRetryable) {
+  LOG_INF("WIFI", "Saved network failed: %s (directAp=%d, staleRetryable=%d, %lu ms since enter)",
+          selectedSSID.c_str(), directApAttempt ? 1 : 0, staleApRetryable ? 1 : 0,
+          static_cast<unsigned long>(millis() - enterTime));
   WiFi.disconnect();
+
+  // The stored/scanned BSSID+channel may be stale (AP moved channel,
+  // mesh node replaced): retry the same network once by SSID fast scan
+  // before paying for a full scan / showing the list. The SSID stays in
+  // autoAttemptedSsids, so this cannot loop; a second failure falls
+  // through to the scan/list path below.
+  if (directApAttempt && staleApRetryable) {
+    selectedBssid = {};
+    selectedChannel = 0;
+    directApAttempt = false;
+    LOG_INF("WIFI", "Retrying %s by SSID fast scan (stale AP info?)", selectedSSID.c_str());
+    attemptConnection();
+    requestUpdate();
+    return;
+  }
+  directApAttempt = false;
 
   if (!networks.empty()) {
     if (tryNextSavedNetworkFromScan()) {
@@ -547,12 +633,30 @@ void WifiSelectionActivity::attemptConnection() {
     showNetworkError();
     return;
   }
-  WiFi.disconnect(true, true);  // Abort any in-progress SDK auto-connect and clear NVS-saved SSID
-  delay(100);
+  // Abort any in-progress join / auto-reconnect to a previous network
+  // and clear its config, but keep the radio on. The old
+  // disconnect(true, true) + delay(100) stopped the STA interface
+  // (STA.end()) right after setMode() had started it, then begin()
+  // started it again -- a fixed 100 ms delay plus a full radio
+  // stop/start cycle on every attempt, including the sync-triggered
+  // auto-connect. disconnect(false, true) is esp_wifi_disconnect() +
+  // clear config with the interface left up; begin() below overwrites
+  // the config with the target network either way. Auto-reconnect is
+  // held off across the switch so a disconnect event for the old
+  // network cannot race a reconnect to it, then restored (NetworkStartup
+  // and the Arduino default both keep it on).
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false, true);
 
-  // Scan all channels so networks with multiple APs use the strongest matching
-  // BSSID instead of the first match found by the framework's default fast scan.
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  // Auto-connect joins a known saved network (e.g. tapping WebDAV sync with
+  // Wi-Fi off): fast-scan stops at the first matching AP, so association
+  // starts as soon as the AP's channel is reached. The all-channel scan
+  // visits every channel before associating, which added seconds to every
+  // sync-triggered join (SamOS v3.6 report). A manual pick keeps the
+  // all-channel scan so multi-AP networks use the strongest matching BSSID
+  // instead of the first match. Set explicitly every attempt: the scan
+  // method is sticky STA config, not per-begin.
+  WiFi.setScanMethod(autoConnecting ? WIFI_FAST_SCAN : WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
 
   // Set hostname so routers show "CrossPoint-Reader-AABBCCDDEEFF" instead of "esp32-XXXXXXXXXXXX"
@@ -566,11 +670,25 @@ void WifiSelectionActivity::attemptConnection() {
     LOG_ERR("WIFI", "Failed to read station MAC for hostname");
   }
 
-  if (selectedRequiresPassword && !enteredPassword.empty()) {
-    WiFi.begin(selectedSSID.c_str(), enteredPassword.c_str());
+  const char* passphrase = (selectedRequiresPassword && !enteredPassword.empty()) ? enteredPassword.c_str() : nullptr;
+  directApAttempt = selectedChannel > 0 && selectedBssid != std::array<uint8_t, 6>{};
+  if (directApAttempt) {
+    // Known AP: channel + BSSID go into the STA config, so
+    // esp_wifi_connect() associates directly without first scanning
+    // channels for the SSID (the slow part of a sync-triggered join
+    // when the AP sits on a late channel). If the hint is stale, the
+    // failure path retries once by SSID (handleAutoConnectFailure).
+    WiFi.begin(selectedSSID.c_str(), passphrase, selectedChannel, selectedBssid.data());
+  } else if (passphrase) {
+    WiFi.begin(selectedSSID.c_str(), passphrase);
   } else {
     WiFi.begin(selectedSSID.c_str());
   }
+  WiFi.setAutoReconnect(true);
+  LOG_INF("WIFI", "Join started: %s path=%s channel=%ld setup=%lu ms (auto=%d)", selectedSSID.c_str(),
+          directApAttempt ? "direct-bssid" : (autoConnecting ? "ssid-fast-scan" : "ssid-all-channel"),
+          static_cast<long>(selectedChannel), static_cast<unsigned long>(millis() - connectionStartTime),
+          autoConnecting ? 1 : 0);
 }
 
 void WifiSelectionActivity::checkConnectionStatus() {
@@ -586,7 +704,11 @@ void WifiSelectionActivity::checkConnectionStatus() {
     char ipStr[16];
     snprintf(ipStr, sizeof(ipStr), "%d.%d.%d.%d", ip[0], ip[1], ip[2], ip[3]);
     connectedIP = ipStr;
+    LOG_INF("WIFI", "Connected to %s in %lu ms attempt / %lu ms since enter (%s, path=%s)", selectedSSID.c_str(),
+            millis() - connectionStartTime, millis() - enterTime, autoConnecting ? "auto" : "manual",
+            directApAttempt ? "direct-bssid" : "ssid-scan");
     autoConnecting = false;
+    directApAttempt = false;
 
 #if defined(ENABLE_SERIAL_LOG) && LOG_LEVEL >= 2
     uint8_t connectedBssid[6] = {};
@@ -600,8 +722,12 @@ void WifiSelectionActivity::checkConnectionStatus() {
 
     // Sync RTC from NTP on the first successful WiFi connection only. The DS3231
     // drifts ~2 ppm so one sync is enough; users can force a re-sync from
-    // Settings > System > Clock > Sync clock now.
-    if (halClock.isAvailable() && !SETTINGS.clockHasBeenSynced) {
+    // Settings > System > Clock > Sync clock now. Only block on it when the
+    // clock is not yet trustworthy (TLS in the caller needs a sane time);
+    // with a valid RTC time the main loop's halClock.update() auto-sync
+    // refines it in the background, and waiting here (syncNow blocks up to
+    // 10 s) just delayed whatever the join was for, e.g. WebDAV sync.
+    if (halClock.isAvailable() && !SETTINGS.clockHasBeenSynced && !halClock.hasValidTime()) {
       if (halClock.syncFromNTP()) {
         SETTINGS.clockHasBeenSynced = 1;
         SETTINGS.saveToFile();
@@ -614,20 +740,35 @@ void WifiSelectionActivity::checkConnectionStatus() {
 
     // Save this as the last connected network - SD card operations need lock as
     // we use SPI for both
+#ifdef SAMOS_PRODUCT
+    {
+      // SamOS: a verified join is saved immediately (credential +
+      // lastConnectedSsid + AP BSSID/channel in one write), before any
+      // prompt, disconnect, or the settings flow's silent restart can
+      // intervene. Previously only lastConnectedSsid was written here
+      // and the password waited for the SAVE_PROMPT, so wifi.json could
+      // name a network with no credential and Home then reported "no
+      // saved Wi-Fi network" (report #8). The recorded BSSID/channel is
+      // what lets the next join associate directly. When the record is
+      // already current (re-joining the same AP, the usual sync case)
+      // skip both the SD rewrite and waiting on the render lock for it.
+      uint8_t connectedBssid[6] = {};
+      WiFi.BSSID(connectedBssid);
+      std::array<uint8_t, 6> apBssid{};
+      std::copy(std::begin(connectedBssid), std::end(connectedBssid), apBssid.begin());
+      const int32_t apChannel = WiFi.channel();
+      const uint8_t channel = (apChannel >= 1 && apChannel <= 14) ? static_cast<uint8_t>(apChannel) : 0;
+      if (!WIFI_STORE.isRecordCurrent(selectedSSID, enteredPassword, apBssid, channel)) {
+        RenderLock lock(*this);
+        WIFI_STORE.recordConnected(selectedSSID, enteredPassword, apBssid, channel);
+      }
+    }
+#else
     {
       RenderLock lock(*this);
-#ifdef SAMOS_PRODUCT
-      // SamOS: a verified join is saved immediately (credential +
-      // lastConnectedSsid in one write), before any prompt, disconnect, or
-      // the settings flow's silent restart can intervene. Previously only
-      // lastConnectedSsid was written here and the password waited for the
-      // SAVE_PROMPT, so wifi.json could name a network with no credential
-      // and Home then reported "no saved Wi-Fi network" (report #8).
-      WIFI_STORE.recordConnected(selectedSSID, enteredPassword);
-#else
       WIFI_STORE.setLastConnectedSsid(selectedSSID);
-#endif
     }
+#endif
 
     // Every station join is a window where plugin senders are deliverable, so
     // drain the plugin outboxes here (web server up and sleep entry are the
@@ -661,24 +802,41 @@ void WifiSelectionActivity::checkConnectionStatus() {
     if (status == WL_NO_SSID_AVAIL) {
       connectionError = tr(STR_ERROR_NETWORK_NOT_FOUND);
     }
+    LOG_INF("WIFI", "Join failed: %s status=%d after %lu ms (directAp=%d, auto=%d)", selectedSSID.c_str(),
+            static_cast<int>(status), millis() - connectionStartTime, directApAttempt ? 1 : 0,
+            autoConnecting ? 1 : 0);
     if (autoConnecting) {
-      handleAutoConnectFailure();
+      // NO_SSID_AVAIL can mean stale BSSID/channel; CONNECT_FAILED is
+      // an auth failure, which an SSID retry with the same password
+      // would only repeat.
+      handleAutoConnectFailure(status == WL_NO_SSID_AVAIL);
       return;
     }
+    directApAttempt = false;
     state = WifiSelectionState::CONNECTION_FAILED;
     requestUpdate();
     return;
   }
 
-  // Check for timeout
-  const unsigned long timeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
-  if (millis() - connectionStartTime > timeoutMs) {
+  // Check for timeout. A direct BSSID/channel attempt gets the short
+  // budget so stale AP info falls back to the SSID retry quickly --
+  // unless the station already associated and only DHCP is still
+  // pending (WiFi.SSID() reads the associated AP), in which case it
+  // keeps the full budget: killing a slow-DHCP join mid-flight and
+  // rescanning was the v3.6 regression the 10 s auto budget fixed.
+  const unsigned long fullTimeoutMs = autoConnecting ? AUTO_CONNECTION_TIMEOUT_MS : CONNECTION_TIMEOUT_MS;
+  const unsigned long elapsedMs = millis() - connectionStartTime;
+  if (elapsedMs > fullTimeoutMs ||
+      (directApAttempt && elapsedMs > DIRECT_CONNECTION_TIMEOUT_MS && WiFi.SSID().length() == 0)) {
+    LOG_INF("WIFI", "Join timed out: %s after %lu ms (directAp=%d, auto=%d, status=%d)", selectedSSID.c_str(),
+            elapsedMs, directApAttempt ? 1 : 0, autoConnecting ? 1 : 0, static_cast<int>(status));
     WiFi.disconnect();
     connectionError = tr(STR_ERROR_CONNECTION_TIMEOUT);
     if (autoConnecting) {
-      handleAutoConnectFailure();
+      handleAutoConnectFailure(true);
       return;
     }
+    directApAttempt = false;
     state = WifiSelectionState::CONNECTION_FAILED;
     requestUpdate();
     return;

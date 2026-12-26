@@ -1018,3 +1018,42 @@ challenges with it.
 - A missing remote file (404) is the first sync, not an error. Any other
   failure aborts before anything is applied or uploaded and is reported on
   screen; the remote file is only ever replaced by a complete merged copy.
+
+### Moon+ Reader (靜讀天下) interop (`.po` position files)
+
+The same manual sync also exchanges positions with Moon+ Reader through
+its cache sidecars at `<server base>/Apps/Books/.Moon+/Cache/<book
+file>.po`. The body is one compact locator (no public spec; field
+meanings reverse engineered from real files, cf. the MoonSync calibre
+plugin's notes):
+
+```
+<stamp>*<chapter>@<sub>#<offset>:<percent>%
+1502878256645*28@0#15529:12.3%
+```
+
+- `stamp` identifies the Moon+ installation (same for every book it
+  writes). It is **not** a save time: recency is the `.po` file's WebDAV
+  modification time (PROPFIND `getlastmodified`, falling back to the
+  GET's `Last-Modified`). Write-back preserves `stamp`/`sub` verbatim;
+  inventing a stamp makes Moon+ discard the position.
+- `chapter` is Moon+'s own chapter numbering (EPUB spine files split at
+  some TOC anchors; TXT detected chapters, without SamOS's synthetic
+  title TOC entry). SamOS validates a numbering model against the
+  existing position's `percent` before writing a chapter number back,
+  and writes nothing when no model fits.
+- `offset` is the character offset into the chapter's text; `percent`
+  is derived from chapter+offset, so written files keep the three
+  consistent (chapter start `#0` pairs with the chapter-start percent).
+- SamOS never creates a `.po` and never touches `.an` annotations.
+- The sync decision is position comparison, furthest wins -- the
+  CrossPoint/RickyOS KOReader smart-sync rule. Phone percent ahead of
+  the local percent (by more than 0.02%) imports the phone position;
+  local ahead writes the local position back; same place touches
+  nothing on either side. No snapshot/movement/echo/timestamp gate:
+  `progress.bin`'s file time is refreshed by opening the book and
+  cannot prove reading, and a behind position (unmoved or
+  chapter-start-degraded) is therefore never written over the phone.
+  Deliberately reading backward on one side does not propagate.
+  A written percent behind the phone's current percent is refused,
+  so a wrong chapter model cannot pull the phone backward.

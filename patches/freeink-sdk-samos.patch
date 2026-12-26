@@ -116,7 +116,7 @@ index fab9108..b357d31 100644
    // Async 0xFC updates cannot issue the separate power-off activation until the
    // display waveform completes; displayFinish() consumes this flag.
 diff --git a/libs/hardware/AudioManager/include/AudioManager.h b/libs/hardware/AudioManager/include/AudioManager.h
-index af88af6..32bf2be 100644
+index af88af6..6ec7daf 100644
 --- a/libs/hardware/AudioManager/include/AudioManager.h
 +++ b/libs/hardware/AudioManager/include/AudioManager.h
 @@ -51,7 +51,8 @@ class AudioManager {
@@ -141,7 +141,21 @@ index af88af6..32bf2be 100644
  
    // Convenience: play from a memory buffer (e.g. an embedded default sound).
    bool playBuffer(const uint8_t* data, size_t len, bool loop);
-@@ -87,7 +91,7 @@ class AudioManager {
+@@ -72,6 +76,13 @@ class AudioManager {
+   void stop();
+   bool isPlaying() const { return playbackState_.load(std::memory_order_acquire) != PlaybackState::Idle; }
+ 
++  // Why the playback task last ended (v3.36 pause-reason diagnostics):
++  // prime silence never queued (module clocks missing at start) vs a
++  // mid-stream I2S write timeout (clocks stopped while playing) must
++  // be distinguishable on screen, not inferred from position.
++  enum class EndReason : uint8_t { None, Eof, PrimeTimeout, WriteTimeout, SourceError, Stopped };
++  EndReason lastEndReason() const { return lastEndReason_.load(std::memory_order_acquire); }
++
+   // Codec power-down (CHIPPOWER off). begin() restores it.
+   void powerDown();
+ 
+@@ -87,7 +98,7 @@ class AudioManager {
    static void taskEntry(void* self);
    void taskLoop();
    bool parseWavHeader(const WavSource& source, WavInfo& info);
@@ -150,7 +164,7 @@ index af88af6..32bf2be 100644
    bool ensureI2s(uint32_t sampleRate);
    void teardownI2s();
  
-@@ -98,8 +102,13 @@ class AudioManager {
+@@ -98,8 +109,14 @@ class AudioManager {
    void rollbackBegin();
  
    bool begun_ = false;
@@ -159,13 +173,14 @@ index af88af6..32bf2be 100644
 +  // setVolume() before begin() is not lost.
 +  std::atomic<uint8_t> volume_{50};
    std::atomic<PlaybackState> playbackState_{PlaybackState::Idle};
++  std::atomic<EndReason> lastEndReason_{EndReason::None};
    TaskHandle_t task_ = nullptr;
 +  bool taskStackPsram_ = false;  // created WithCaps(SPIRAM): must vTaskDeleteWithCaps
  
    WavSource source_;
    WavInfo wav_;
 diff --git a/libs/hardware/AudioManager/src/AudioManager.cpp b/libs/hardware/AudioManager/src/AudioManager.cpp
-index 3987e73..bf80d3d 100644
+index 3987e73..a251d1e 100644
 --- a/libs/hardware/AudioManager/src/AudioManager.cpp
 +++ b/libs/hardware/AudioManager/src/AudioManager.cpp
 @@ -8,8 +8,12 @@
@@ -392,7 +407,11 @@ index 3987e73..bf80d3d 100644
    // Unmute the DAC (stop() mutes it). Codec writes stay on the caller's core
    // so the shared I2C bus is never touched from the audio task. The speaker
    // amp comes up in the playback task once silence is flowing — enabling it
-@@ -374,16 +489,42 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
+@@ -371,19 +486,46 @@ bool AudioManager::startPlayback(const WavSource& source, const WavInfo& info, b
+   source_ = source;
+   wav_ = info;
+   loop_ = loop;
++  lastEndReason_.store(EndReason::None, std::memory_order_release);
    playbackState_.store(PlaybackState::Playing, std::memory_order_release);
  
    // Same shape as the OEM "musicTask" (high priority, core 0 — the Arduino
@@ -438,7 +457,7 @@ index 3987e73..bf80d3d 100644
    // Shared offset state lives in the lambdas; play() copies them.
    auto offset = std::make_shared<size_t>(0);
    WavSource src;
-@@ -437,24 +578,50 @@ void AudioManager::taskEntry(void* self) { static_cast<AudioManager*>(self)->tas
+@@ -437,24 +579,56 @@ void AudioManager::taskEntry(void* self) { static_cast<AudioManager*>(self)->tas
  
  void AudioManager::taskLoop() {
    i2s_chan_handle_t tx = (i2s_chan_handle_t)txChan_;
@@ -472,7 +491,10 @@ index 3987e73..bf80d3d 100644
 +    task_ = nullptr;
 +    if (taskStackPsram_) vTaskDeleteWithCaps(nullptr); else vTaskDelete(nullptr);
 +    return;
-+  }
+   }
+-  setAmp(true);
+-  if (BoardConfig::ACTIVE.audio.ampSettleMs > 0) {
+-    vTaskDelay(pdMS_TO_TICKS(BoardConfig::ACTIVE.audio.ampSettleMs));
 +
 +  // Prime the line with silence, then raise the amp: enabling it against an
 +  // idle or just-started I2S line is an audible pop. The Metalio module
@@ -481,15 +503,18 @@ index 3987e73..bf80d3d 100644
 +  memset(out32, 0, READ_CHUNK * sizeof(int32_t));
 +  bool primed = true;
 +  if (metalioModule) {
-+    primed = writeAll(tx, out32, 128 * 2 * sizeof(int32_t), 200);
++    // Headphone mode: A2DP clocks can take longer to flow after
++    // CONNECT SUCCESS + PP=1 than mode-1 speaker clocks; stock
++    // writes with portMAX_DELAY. Bounded 3 s here so a truly
++    // clockless route still fails instead of spinning forever.
++    const bool headphone = metalio::samBtAudioOwnsMode && metalio::samBtAudioOwnsMode();
++    primed = writeAll(tx, out32, 128 * 2 * sizeof(int32_t), headphone ? 3000 : 200);
++    if (!primed) lastEndReason_.store(EndReason::PrimeTimeout, std::memory_order_release);
 +  } else {
 +    for (int i = 0; i < 2; ++i) {
 +      if (!writeAll(tx, outBuf, READ_CHUNK * sizeof(int16_t), 200)) break;
 +    }
-   }
--  setAmp(true);
--  if (BoardConfig::ACTIVE.audio.ampSettleMs > 0) {
--    vTaskDelay(pdMS_TO_TICKS(BoardConfig::ACTIVE.audio.ampSettleMs));
++  }
 +  if (primed) {
 +    setAmp(true);
 +    if (BoardConfig::ACTIVE.audio.ampSettleMs > 0) {
@@ -503,7 +528,7 @@ index 3987e73..bf80d3d 100644
    uint8_t drainBuffers = 0;
    for (;;) {
      PlaybackState state = playbackState_.load(std::memory_order_acquire);
-@@ -487,9 +654,9 @@ void AudioManager::taskLoop() {
+@@ -487,9 +661,9 @@ void AudioManager::taskLoop() {
          }
          continue;
        }
@@ -516,7 +541,7 @@ index 3987e73..bf80d3d 100644
          playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
          break;
        }
-@@ -517,50 +684,87 @@ void AudioManager::taskLoop() {
+@@ -517,50 +691,95 @@ void AudioManager::taskLoop() {
        continue;
      }
  
@@ -538,6 +563,7 @@ index 3987e73..bf80d3d 100644
 +      filled += static_cast<size_t>(n);
 +    }
 +    if (sourceError) {
++      lastEndReason_.store(EndReason::SourceError, std::memory_order_release);
 +      log_e("PCM source error");
 +      playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
 +      break;
@@ -597,11 +623,18 @@ index 3987e73..bf80d3d 100644
 -    size_t written = 0;
 -    if (i2s_channel_write(tx, outBuf, outBytes, &written, pdMS_TO_TICKS(1000)) != ESP_OK) {
 +    if (!writeAll(tx, out32, outBytes, 1000)) {
++      lastEndReason_.store(EndReason::WriteTimeout, std::memory_order_release);
        playbackState_.store(PlaybackState::Stopping, std::memory_order_release);
        break;
      }
    }
  
++  if (lastEndReason_.load(std::memory_order_acquire) == EndReason::None) {
++    lastEndReason_.store(playbackState_.load(std::memory_order_acquire) == PlaybackState::Stopping
++                             ? EndReason::Stopped
++                             : EndReason::Eof,
++                         std::memory_order_release);
++  }
    setAmp(false);
 -  i2s_channel_disable(tx);
 +#if FREEINK_DEVICE_METALIO_EINK4
@@ -623,7 +656,7 @@ index 3987e73..bf80d3d 100644
  }
  
  }  // namespace freeink
-@@ -572,13 +776,13 @@ bool AudioManager::present() const { return false; }
+@@ -572,13 +791,13 @@ bool AudioManager::present() const { return false; }
  bool AudioManager::begin() { return false; }
  void AudioManager::setVolume(uint8_t) {}
  bool AudioManager::play(const WavSource&, bool) { return false; }
@@ -757,7 +790,7 @@ index 609a713..07cf21e 100644
      1.2f};
  static_assert(METALIO_EINK4.displayWidth / 8 * METALIO_EINK4.displayHeight == 48000);
 diff --git a/libs/hardware/BoardConfig/include/MetalioAudio.h b/libs/hardware/BoardConfig/include/MetalioAudio.h
-index 3c311e3..43ca3b9 100644
+index 3c311e3..54625ea 100644
 --- a/libs/hardware/BoardConfig/include/MetalioAudio.h
 +++ b/libs/hardware/BoardConfig/include/MetalioAudio.h
 @@ -4,9 +4,12 @@
@@ -783,7 +816,7 @@ index 3c311e3..43ca3b9 100644
    HardwareSerial uart{2};
  };
  
-@@ -26,34 +32,129 @@ inline AudioBus& audioBus() {
+@@ -26,34 +32,134 @@ inline AudioBus& audioBus() {
    return bus;
  }
  
@@ -835,7 +868,8 @@ index 3c311e3..43ca3b9 100644
 -  if (b.tx) i2s_del_channel(b.tx);
 -  if (b.rx) i2s_del_channel(b.rx);
 -  b.tx = b.rx = nullptr;
-   b.uart.end();
+-  b.uart.end();
++  if (!(samBtAudioOwnsMode && samBtAudioOwnsMode())) b.uart.end();
 +  return ok;
 +}
 +
@@ -878,6 +912,10 @@ index 3c311e3..43ca3b9 100644
 +    if (!begin()) { logAudioFailure("board begin", ESP_FAIL); return false; }
 +    if (!setAmplifier(false)) { logAudioFailure("amplifier off", ESP_FAIL); return false; }
      // Vendor InitializeBTAudio/BtDefaultModeTask: UART2, mode 1 supplies clocks.
++    // Headphone mode 2 (SamBtAudio owns UART2): skip mode-1 setup entirely.
++    if (samBtAudioOwnsMode && samBtAudioOwnsMode()) {
++      esp_rom_printf("[metalio-audio] headphone mode: skip AT+MODE=1\r\n");
++    } else {
      b.uart.begin(115200, SERIAL_8N1, 47, 48);
 -    if (b.uart.print("AT+RX=2\r\n") != 9) { b.uart.end(); return false; }
 +    if (b.uart.print("AT+RX=2\r\n") != 9) {
@@ -896,6 +934,7 @@ index 3c311e3..43ca3b9 100644
 +      return false;
 +    }
      b.uart.flush();
++    }
  
      i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
      chan.auto_clear = true;
@@ -925,7 +964,7 @@ index 3c311e3..43ca3b9 100644
        destroyAudioBus();
        return false;
      }
-@@ -65,11 +166,14 @@ inline bool acquireAudio(const void* owner, bool input) {
+@@ -65,11 +171,14 @@ inline bool acquireAudio(const void* owner, bool input) {
      cfg.gpio_cfg.ws = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.lrclk);
      cfg.gpio_cfg.dout = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.dout);
      cfg.gpio_cfg.din = static_cast<gpio_num_t>(BoardConfig::ACTIVE.mic.data);
@@ -942,7 +981,7 @@ index 3c311e3..43ca3b9 100644
    }
    slot = owner;
    return true;
-@@ -79,8 +183,13 @@ inline bool startAudio(const void* owner, bool input) {
+@@ -79,8 +188,13 @@ inline bool startAudio(const void* owner, bool input) {
    auto& b = audioBus();
    if ((input ? b.microphone : b.speaker) != owner) return false;
    bool& enabled = input ? b.rxEnabled : b.txEnabled;
@@ -957,7 +996,7 @@ index 3c311e3..43ca3b9 100644
    enabled = true;
    return true;
  }
-@@ -89,7 +198,13 @@ inline void stopAudio(const void* owner, bool input) {
+@@ -89,7 +203,13 @@ inline void stopAudio(const void* owner, bool input) {
    auto& b = audioBus();
    if ((input ? b.microphone : b.speaker) != owner) return;
    bool& enabled = input ? b.rxEnabled : b.txEnabled;
@@ -973,19 +1012,20 @@ index 3c311e3..43ca3b9 100644
  }
  
 diff --git a/libs/hardware/BoardConfig/include/MetalioEink4Board.h b/libs/hardware/BoardConfig/include/MetalioEink4Board.h
-index 2158e18..4688630 100644
+index 2158e18..1d3633d 100644
 --- a/libs/hardware/BoardConfig/include/MetalioEink4Board.h
 +++ b/libs/hardware/BoardConfig/include/MetalioEink4Board.h
-@@ -5,6 +5,8 @@
+@@ -4,6 +4,9 @@
+ #include <Wire.h>
  #include <driver/gpio.h>
  #include <esp_rom_sys.h>
- 
-+#include <mutex>
++#include <esp_sleep.h>
 +
++#include <mutex>
+ 
  // Shared Wire owns transaction serialization (endTransmission(false) + requestFrom).
  // Only the input/setup/shutdown task writes the expander's output shadow.
- namespace freeink::metalio {
-@@ -13,6 +15,9 @@ constexpr uint8_t CHARGER = 0x6B;
+@@ -13,6 +16,9 @@ constexpr uint8_t CHARGER = 0x6B;
  constexpr uint16_t MAIN_POWER = 1u << 6;
  constexpr uint16_t SCREEN_POWER = 1u << 5;
  constexpr uint16_t PA_POWER = 1u << 4;
@@ -995,7 +1035,29 @@ index 2158e18..4688630 100644
  constexpr uint16_t TOUCH_RESET = 1u << 9;
  constexpr uint16_t POWER_PULSE = 1u << 11;
  constexpr uint16_t USB_MUX_SEL = 1u << 0;  // High selects USB flash/debug, low selects the camera.
-@@ -109,12 +114,34 @@ inline bool write16(uint8_t reg, uint16_t value) {
+@@ -21,6 +27,9 @@ constexpr uint16_t BOOT_OUTPUT = MAIN_POWER | POWER_PULSE | USB_MUX_SEL;
+ inline uint16_t output = BOOT_OUTPUT;
+ inline bool ready = false;
+ inline bool bootPowerPending = true;
++// True once begin() has cold-reset the peripheral rail this boot (see
++// begin()); surfaced on the Bluetooth pairing diagnostics page.
++inline bool bootColdResetDone = false;
+ 
+ inline bool powerButtonPressed(bool pressed) {
+   if (!bootPowerPending) return pressed;
+@@ -101,6 +110,11 @@ inline bool sleepTouch() {
+   return Wire.endTransmission() == 0;
+ }
+ 
++// Wake the CST816S from its 0xA5=0x03 deep sleep: stock says hardware
++// RST is the only way back (metalio_touch.c metalio_touch_wake_by_reset,
++// pulse H->L 50 ms->H, Tron 120 ms). TOUCH_RESET is TCA9555 P1.1.
++inline bool wakeTouch();  // defined after begin() below
++
+ inline bool write16(uint8_t reg, uint16_t value) {
+   Wire.beginTransmission(EXPANDER);
+   Wire.write(reg);
+@@ -109,14 +123,61 @@ inline bool write16(uint8_t reg, uint16_t value) {
    return Wire.endTransmission() == 0;
  }
  
@@ -1023,18 +1085,83 @@ index 2158e18..4688630 100644
 +  return true;
 +}
 +
++// Read back the TCA9555 output register (reg 2) so diagnostics can show
++// the actual MAIN_PWR / PA / AMP_SELECT levels, not just the shadow.
++inline bool readOutput(uint16_t& value) {
++  uint8_t data[2];
++  if (!read(EXPANDER, 2, data, sizeof(data))) return false;
++  value = static_cast<uint16_t>(data[0] | (static_cast<uint16_t>(data[1]) << 8));
++  return true;
++}
++
 +// Speaker amplifier: AMP_SELECT low routes the ESP32 I2S output to the PA,
 +// PA_POWER enables it. Only during playback; see docs/metalio-audio.md.
 +inline bool setAmplifier(bool enabled);
 +
  inline bool begin() {
    if (ready) return true;
++  // v3.44: release pad holds a previous v3.43 deep-sleep shutdown may
++  // have latched (esp_sleep_config_gpio_isolate() +
++  // gpio_deep_sleep_hold_en()). Holds survive reset and reflash and a
++  // held pad silently ignores pinMode/digitalRead -- GPIO3 held would
++  // freeze the power key. Releasing a pad that is not held is a no-op.
++  // Pins: power 3, BOOT 0, touch IRQ 1, I2C 41/42, motor 44, SD
++  // DAT3 46 / CLK 38 / CMD 40 / D0 39, display SCLK 14 / MOSI 8 /
++  // CS 45 / DC 13 / RST 18 / BUSY 9, audio BCLK 6 / DOUT 7 / WS 43 /
++  // DIN 17, BT UART TX 48 / RX 47, GPIO2.
++  gpio_deep_sleep_hold_dis();
++  for (const gpio_num_t pin : {GPIO_NUM_3,  GPIO_NUM_0,  GPIO_NUM_1,  GPIO_NUM_41, GPIO_NUM_42, GPIO_NUM_44,
++                               GPIO_NUM_46, GPIO_NUM_38, GPIO_NUM_40, GPIO_NUM_39, GPIO_NUM_14, GPIO_NUM_8,
++                               GPIO_NUM_45, GPIO_NUM_13, GPIO_NUM_18, GPIO_NUM_9,  GPIO_NUM_6,  GPIO_NUM_7,
++                               GPIO_NUM_43, GPIO_NUM_17, GPIO_NUM_48, GPIO_NUM_47, GPIO_NUM_2}) {
++    gpio_hold_dis(pin);
++  }
    pinMode(44, OUTPUT);
-@@ -134,6 +161,11 @@ inline bool begin() {
+   digitalWrite(44, LOW);       // Keep the motor off until the HAL initializes feedback.
+   gpio_hold_dis(GPIO_NUM_44);  // Release the previous deep sleep's LOW hold, including capability-off builds.
+@@ -125,8 +186,23 @@ inline bool begin() {
+   if (!Wire.begin(41, 42, 400000)) return false;
+   Wire.setTimeOut(10);
+   // Set idle output levels BEFORE enabling the drivers: no low shutdown pulse.
+-  if (!setOutput(BOOT_OUTPUT) || !write16(6, static_cast<uint16_t>(~OUTPUTS)) || !setOutput(output | SCREEN_POWER))
+-    return false;
++  if (!setOutput(BOOT_OUTPUT) || !write16(6, static_cast<uint16_t>(~OUTPUTS))) return false;
++  // Cold-reset the peripheral rail exactly like stock
++  // (metalio_e_ink_4_board.cc InitializeIOExpander): MAIN_PWR (TCA9555
++  // P0.6) low for 200 ms, then high, then a 400 ms settle before the BT
++  // module is spoken to (stock InitializeBTAudio / kMainRailBtSettleMs).
++  // The TCA9555 latch and the external BT audio chip survive an ESP32
++  // soft reset / reflash, so without this the module can stay in a
++  // polluted AT/I2S state from the previous firmware and never answer
++  // AT+MODE=2 (on-device: SET MODE 2 echo absent, RX lines 0, rescan
++  // identical). Stock also exposes this as its manual BT hardware-reset
++  // button (bt_reset_task: MAIN_PWR off 200 ms, on, 400 ms, mode 1).
++  if (!setOutput(static_cast<uint16_t>(output & ~MAIN_POWER))) return false;
++  delay(200);
++  if (!setOutput(static_cast<uint16_t>(output | MAIN_POWER))) return false;
++  bootColdResetDone = true;
++  delay(400);
++  if (!setOutput(output | SCREEN_POWER)) return false;
+   delay(10);
+   if (!setOutput(output | TOUCH_RESET)) return false;
+   delay(120);
+@@ -134,6 +210,23 @@ inline bool begin() {
    return true;
  }
  
++inline bool wakeTouch() {
++  if (!begin()) return false;
++  if (!updateOutput(TOUCH_RESET, 0)) return false;
++  delay(50);
++  if (!updateOutput(0, TOUCH_RESET)) return false;
++  delay(120);
++  return true;
++}
++
++extern "C" __attribute__((weak)) bool samBtAudioOwnsMode();
 +inline bool setAmplifier(bool enabled) {
++  // Headphone mode: module routes I2S to the earbuds; keep speaker PA off.
++  if (enabled && samBtAudioOwnsMode && samBtAudioOwnsMode()) enabled = false;
 +  if (!begin()) return false;
 +  return updateOutput(static_cast<uint16_t>(AMP_SELECT | PA_POWER), enabled ? PA_POWER : uint16_t{0});
 +}
@@ -1042,8 +1169,34 @@ index 2158e18..4688630 100644
  inline uint8_t buttons() {
    static uint32_t nextRead = 0;
    static uint8_t state = 0;
+@@ -173,16 +266,23 @@ inline bool externalPowerConnected(bool& connected) {
+ }
+ 
+ // Caller has saved state, parked the display and waited for its BUSY completion.
++// Pulse the power-off line until the hardware cuts power, exactly as
++// stock (power_hw.cc PwrOffTask) and SamOS up to v3.42. The v3.43
++// deep-sleep fallback (10 s of pulses, then rails off +
++// esp_sleep_config_gpio_isolate() + gpio_deep_sleep_hold_en() +
++// ext1 wake on GPIO3) is rolled back in v3.44: on device shutdown
++// stopped cutting and presses rebooted instead. Pad holds from that
++// fallback survive reset and reflash, so begin() releases them.
+ [[noreturn]] inline void shutdown() {
+   while (!begin()) {
+     esp_rom_printf("[metalio] Power-off initialization failed; retrying\r\n");
+     delay(1000);
+   }
+-  esp_rom_printf("[metalio] Power-off pulses until hardware cuts power\r\n");
++  esp_rom_printf("[metalio] Power-off pulses\r\n");
+   constexpr uint32_t PULSE_HALF_MS = 100;
+   uint32_t lastError = millis() - 1000;
+   for (;;) {
+-    // Match the reference board: keep MAIN/SCREEN powered, PA off, and pulse forever.
++    // Match the reference board: keep MAIN/SCREEN powered, PA off, and pulse.
+     const uint16_t rails = (output | MAIN_POWER | SCREEN_POWER) & ~PA_POWER;
+     const bool highOk = setOutput(rails | POWER_PULSE);
+     delay(PULSE_HALF_MS);
 diff --git a/libs/hardware/InputManager/include/InputManager.h b/libs/hardware/InputManager/include/InputManager.h
-index ed6c840..568a263 100644
+index ed6c840..ea572e0 100644
 --- a/libs/hardware/InputManager/include/InputManager.h
 +++ b/libs/hardware/InputManager/include/InputManager.h
 @@ -68,6 +68,19 @@ class InputManager {
@@ -1066,7 +1219,19 @@ index ed6c840..568a263 100644
    // True while a raw state change is still inside the debounce window (the last
    // raw sample differs from the committed state). A change only commits after
    // two consecutive matching samples, so hosts that poll slowly (e.g. a
-@@ -590,6 +603,14 @@ class InputManager {
+@@ -230,6 +243,11 @@ class InputManager {
+   void clearTouchTapEvent();
+   // Quiesce board-specific touch activity before deep sleep.
+   void prepareForDeepSleep();
++  // Standby light sleep (Metalio CST816S): 0xA5=0x03 touch deep sleep
++  // with the IRQ detached, and wake by the expander RST pulse +
++  // re-attach. No-ops returning true on boards without this path.
++  bool sleepTouchForStandby();
++  bool wakeTouchFromStandby();
+   // Reapply volatile FT6336U registers after Murphy M4 display initialization
+   // toggles the reset line shared by the panel and touch controller.
+   bool reinitializeTouchAfterSharedReset();
+@@ -590,6 +608,14 @@ class InputManager {
    // honour. It does NOT help while the panel push holds the loop blocked for
    // most of a page turn -- that needs the sampling moved off the loop.
    static constexpr unsigned long TOUCH_SAMPLE_DELAY_MS = 4;  // I2C poll cadence
@@ -1081,6 +1246,53 @@ index ed6c840..568a263 100644
  #else
    static constexpr unsigned long TOUCH_SAMPLE_DELAY_MS = 8;  // I2C poll cadence
  #endif
+diff --git a/libs/hardware/InputManager/src/InputManager.cpp b/libs/hardware/InputManager/src/InputManager.cpp
+index 791ba2c..f8df922 100644
+--- a/libs/hardware/InputManager/src/InputManager.cpp
++++ b/libs/hardware/InputManager/src/InputManager.cpp
+@@ -1395,6 +1395,42 @@ void InputManager::prepareForDeepSleep() {
+ #endif
+ }
+ 
++bool InputManager::sleepTouchForStandby() {
++#if FREEINK_DEVICE_METALIO_EINK4
++  const auto& t = BoardConfig::ACTIVE.touch;
++  if (t.controller != BoardConfig::TouchController::Cst816s) return true;
++  if (!touchDataEnabled) return true;  // already asleep
++  if (t.irq >= 0) detachInterrupt(t.irq);
++  const bool ok = freeink::metalio::sleepTouch();
++  if (!ok) esp_rom_printf("[touch] CST816S standby sleep command failed\r\n");
++  touchContactPressedEvent = false;
++  touchPressed = false;
++  touchPoint.valid = false;
++  touchDataEnabled = false;
++  return ok;
++#else
++  return true;
++#endif
++}
++
++bool InputManager::wakeTouchFromStandby() {
++#if FREEINK_DEVICE_METALIO_EINK4
++  const auto& t = BoardConfig::ACTIVE.touch;
++  if (t.controller != BoardConfig::TouchController::Cst816s) return true;
++  if (touchDataEnabled) return true;  // never slept
++  // Stock: A5=03 deep sleep wakes only by hardware RST pulse, no
++  // register writes (metalio_touch_wake_by_reset).
++  if (!freeink::metalio::wakeTouch()) {
++    esp_rom_printf("[touch] CST816S standby wake RST failed\r\n");
++    return false;
++  }
++  beginCst816s();  // re-attach IRQ, touchDataEnabled = true
++  return touchDataEnabled;
++#else
++  return true;
++#endif
++}
++
+ bool InputManager::reinitializeTouchAfterSharedReset() {
+ #if FREEINK_DEVICE_MURPHY_M4
+   if (BoardConfig::ACTIVE.touch.controller == BoardConfig::TouchController::Ft6336u) {
 diff --git a/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h b/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h
 index c558447..12c2b40 100644
 --- a/libs/hardware/InputManager/test/host/metalio_stubs/driver/gpio.h
@@ -1105,7 +1317,7 @@ index a086df9..a3d562e 100644
      const size_t count = bytes / (2 * sizeof(int32_t));
      for (size_t i = 0; i < count; ++i) dst[i] = metalio::inputSample(slots[i * 2]);
 diff --git a/libs/hardware/SDCardManager/include/SDCardManager.h b/libs/hardware/SDCardManager/include/SDCardManager.h
-index d5988d0..8e863ea 100644
+index d5988d0..39a060a 100644
 --- a/libs/hardware/SDCardManager/include/SDCardManager.h
 +++ b/libs/hardware/SDCardManager/include/SDCardManager.h
 @@ -112,6 +112,9 @@ class SDCardManager {
@@ -1119,7 +1331,7 @@ index d5988d0..8e863ea 100644
    // USB-MSC owner. The caller must reinitialize the manager (begin()) after the
    // owner releases the card. Returns null when nothing is mounted.
 diff --git a/libs/network/SecureNet/src/SecureClient.cpp b/libs/network/SecureNet/src/SecureClient.cpp
-index 1b5aaf6..dd7fe04 100644
+index 1b5aaf6..f5f3b74 100644
 --- a/libs/network/SecureNet/src/SecureClient.cpp
 +++ b/libs/network/SecureNet/src/SecureClient.cpp
 @@ -89,9 +89,14 @@ int SecureClient::connectWithMethod(const char* host, uint16_t port, void* metho

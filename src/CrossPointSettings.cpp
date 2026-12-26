@@ -44,7 +44,9 @@ constexpr char LANG_FILE_BAK[] = "/.crosspoint/language.bin.bak";
 constexpr uint8_t FAKE_BOLD_VERSION = 1;
 // 1 = five-step line-spacing scale (20%..100%); files without it hold the
 // old four-step value, which migrates +1 (see LINE_COMPRESSION).
-constexpr uint8_t LINE_SPACING_SCALE_VERSION = 1;
+// 2 = free percent 0..160 (v3.40); a stored step index 0..7 migrates
+// to 20 + 20*step, the percent with the identical line factor.
+constexpr uint8_t LINE_SPACING_SCALE_VERSION = 2;
 constexpr std::array<uint8_t, 3> LEGACY_FAKE_BOLD_MIGRATION = {
     CrossPointSettings::SYNTHETIC_BOLD_OFF,
     CrossPointSettings::SYNTHETIC_BOLD_STANDARD,
@@ -227,7 +229,8 @@ uint8_t CrossPointSettings::sleepTimeoutEnumToMinutes(const uint8_t legacyValue)
 void CrossPointSettings::enforceProductLayout() {
   uiTheme = INX;
   inxRecentLayout = static_cast<uint8_t>(InxRecentLayout::Flow);
-  inxLibraryLayout = static_cast<uint8_t>(InxItemLayout::Icons);
+  // inxLibraryLayout is the reader's own 清單/圖示 choice (list by default):
+  // theme reloads and settings loads must not reset it back to icons.
   inxAppsLayout = static_cast<uint8_t>(InxItemLayout::Icons);
   inxTabPosition = INX_TAB_BOTTOM;
 }
@@ -291,7 +294,14 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
   // Keep a fixed legacy-compatible value without exposing a mutable menu/API row.
   doc["uiTheme"] = static_cast<uint8_t>(INX);
   doc["inxRecentLayout"] = static_cast<uint8_t>(InxRecentLayout::Flow);
-  doc["inxLibraryLayout"] = static_cast<uint8_t>(InxItemLayout::Icons);
+  // The library layout is a persisted reader choice now; the marker records
+  // that the one-time list-default migration (fromJson) has run, so a saved
+  // icons choice is honoured instead of being migrated again.
+  doc["inxLibraryLayout"] =
+      inxLibraryLayout < static_cast<uint8_t>(InxItemLayout::Count)
+          ? inxLibraryLayout
+          : static_cast<uint8_t>(InxItemLayout::List);
+  doc["samLibraryListDefault"] = static_cast<uint8_t>(1);
   doc["inxAppsLayout"] = static_cast<uint8_t>(InxItemLayout::Icons);
   doc["inxTabPosition"] = static_cast<uint8_t>(INX_TAB_BOTTOM);
   doc["samNickname"] = samNickname;
@@ -457,17 +467,27 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     }
     needsResave = true;
   }
-  if ((doc["lineSpacingScaleVersion"] | static_cast<uint8_t>(0)) < LINE_SPACING_SCALE_VERSION) {
-    // Old four-step value (generic loop already clamped it to the new
-    // five-step range): shift +1 so the reader keeps the same named slot
-    // on the tighter scale -- old TIGHT (0) becomes new TIGHT/40% (1),
-    // which is tighter than what they had, as requested. A file with no
-    // stored value keeps the struct default (NORMAL/60%).
+  const uint8_t lineSpacingVersion = doc["lineSpacingScaleVersion"] | static_cast<uint8_t>(0);
+  if (lineSpacingVersion < LINE_SPACING_SCALE_VERSION) {
+    // Stored value is a step index, not a percent. Version 0 files
+    // hold the old four-step value: shift +1 first (old TIGHT 0
+    // becomes 40% slot 1, as the five-step migration did). Version
+    // 1 files hold the eight-step index 0..7. Either way the step
+    // then maps to the percent with the identical line factor
+    // (step s = 20 + 20*s percent), so an upgraded device keeps
+    // exactly its spacing. A file with no stored value keeps the
+    // struct default (100%).
     if (doc["lineSpacing"].is<uint8_t>()) {
-      const uint8_t legacy = doc["lineSpacing"].as<uint8_t>();
-      lineSpacing = legacy < CrossPointSettings::EXTRA_WIDE
-                        ? static_cast<uint8_t>(legacy + 1)
-                        : static_cast<uint8_t>(CrossPointSettings::EXTRA_WIDE);
+      uint8_t step = doc["lineSpacing"].as<uint8_t>();
+      if (lineSpacingVersion < 1) {
+        step = step < CrossPointSettings::EXTRA_WIDE
+                   ? static_cast<uint8_t>(step + 1)
+                   : static_cast<uint8_t>(CrossPointSettings::EXTRA_WIDE);
+      }
+      if (step >= CrossPointSettings::LINE_COMPRESSION_COUNT) {
+        step = CrossPointSettings::LINE_COMPRESSION_COUNT - 1;
+      }
+      lineSpacing = static_cast<uint8_t>(20 + 20 * step);
     }
     needsResave = true;
   }
@@ -597,8 +617,10 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   if (samAlarmMinute > 59) samAlarmMinute = 0;
   samAlarmAlert = doc["samAlarmAlert"] | static_cast<uint8_t>(2);
   if (samAlarmAlert > 2) samAlarmAlert = 2;
+  // Six levels since v3.11 (小/中/正常/大/較大/特大); stored 0..3 keep
+  // their old meaning (old 特大 is now 大), 4/5 are the new larger steps.
   samUiFontSize = doc["samUiFontSize"] | static_cast<uint8_t>(1);
-  if (samUiFontSize > 3) samUiFontSize = 1;
+  if (samUiFontSize > 5) samUiFontSize = 1;
   samUiFontFamily = doc["samUiFontFamily"] | static_cast<uint8_t>(0);
   if (samUiFontFamily > 2) samUiFontFamily = 0;
   copyToField(samBarcodeText, doc["samBarcodeText"] | "", sizeof(samBarcodeText));
@@ -714,12 +736,24 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     uint8_t expected;
   };
   static constexpr FixedLayout fixedLayouts[] = {{"inxRecentLayout", static_cast<uint8_t>(InxRecentLayout::Flow)},
-                                                 {"inxLibraryLayout", static_cast<uint8_t>(InxItemLayout::Icons)},
                                                  {"inxAppsLayout", static_cast<uint8_t>(InxItemLayout::Icons)},
                                                  {"inxTabPosition", INX_TAB_BOTTOM}};
   for (const auto& layout : fixedLayouts) {
     const auto saved = doc[layout.key];
     if (!saved.isNull() && (!saved.is<uint8_t>() || saved.as<uint8_t>() != layout.expected)) needsResave = true;
+  }
+  // Library layout: saves from before v3.50 always carry the forced icons
+  // value, indistinguishable from a reader choice, so the first load under
+  // the new default migrates to list once and stamps samLibraryListDefault;
+  // after that the saved 清單/圖示 choice is honoured as-is.
+  if (doc["samLibraryListDefault"].isNull()) {
+    inxLibraryLayout = static_cast<uint8_t>(InxItemLayout::List);
+    needsResave = true;
+  } else {
+    const auto saved = doc["inxLibraryLayout"];
+    inxLibraryLayout = saved.is<uint8_t>() && saved.as<uint8_t>() < static_cast<uint8_t>(InxItemLayout::Count)
+                           ? saved.as<uint8_t>()
+                           : static_cast<uint8_t>(InxItemLayout::List);
   }
   enforceProductLayout();
   // The side key's hold is power-off (main.cpp) and power-on needs the key
@@ -930,12 +964,13 @@ bool CrossPointSettings::loadFromBinaryFile() {
     const uint8_t legacyFontSize = validated(8, 1, LEGACY_FONT_SIZE_MAX + 1);
     fontPointSize = 12 + legacyFontSize * 2;
   }
-  // Binary files predate the five-step line-spacing scale: same +1
-  // migration as fromJson() (old TIGHT..EXTRA_WIDE 0..3 -> 1..4).
-  if (fileSettingsCount > 9 && values[9] < EXTRA_WIDE) {
-    lineSpacing = static_cast<uint8_t>(values[9] + 1);
-  } else {
-    lineSpacing = validated(9, lineSpacing, LINE_COMPRESSION_COUNT);
+  // Binary files predate the five-step line-spacing scale: same
+  // migration as fromJson() (old TIGHT..EXTRA_WIDE 0..3 -> step
+  // 1..4 -> percent 40..100, identical line factor).
+  if (fileSettingsCount > 9) {
+    const uint8_t step = values[9] < EXTRA_WIDE ? static_cast<uint8_t>(values[9] + 1)
+                                                : static_cast<uint8_t>(EXTRA_WIDE);
+    lineSpacing = static_cast<uint8_t>(20 + 20 * step);
   }
   paragraphAlignment = validated(10, paragraphAlignment, PARAGRAPH_ALIGNMENT_COUNT);
   if (fileSettingsCount > 11) {
@@ -1011,61 +1046,21 @@ ReaderRenderSpec CrossPointSettings::readerRenderSpec(const uint16_t viewportWid
 }
 
 float CrossPointSettings::getReaderLineCompression() const {
-  // Five steps shown as 20%/40%/60%/80%/100% (EXTRA_TIGHT..EXTRA_WIDE).
-  // The whole scale shifted one step tighter than the old four-step one:
-  // 100% is the old WIDE value, 80% the old NORMAL, 60% the old TIGHT, and
-  // 40%/20% continue the same step size below old TIGHT (the old
-  // EXTRA_WIDE value is dropped). SD card and vector fonts keep a wider
-  // top end than the built-ins: their faces carry their own (often
-  // generous) natural line height, so the old Bookerly-tuned 1.1/1.2
-  // steps were visually near-indistinguishable there.
-  if (sdFontFamilyName[0] != '\0') {
-    switch (lineSpacing) {
-      case EXTRA_TIGHT:
-        return 0.85f;
-      case TIGHT:
-        return 0.90f;
-      case NORMAL:
-      default:
-        return 0.95f;
-      case WIDE:
-        return 1.0f;
-      case EXTRA_WIDE:
-        return 1.3f;
-    }
-  }
-
-  switch (fontFamily) {
-    case NOTOSERIF:
-    default:
-      switch (lineSpacing) {
-        case EXTRA_TIGHT:
-          return 0.85f;
-        case TIGHT:
-          return 0.90f;
-        case NORMAL:
-        default:
-          return 0.95f;
-        case WIDE:
-          return 1.0f;
-        case EXTRA_WIDE:
-          return 1.1f;
-      }
-    case NOTOSANS:
-      switch (lineSpacing) {
-        case EXTRA_TIGHT:
-          return 0.80f;
-        case TIGHT:
-          return 0.85f;
-        case NORMAL:
-        default:
-          return 0.90f;
-        case WIDE:
-          return 0.95f;
-        case EXTRA_WIDE:
-          return 1.0f;
-      }
-  }
+  // Free percent 0..160 (v3.40) on the old eight-step scale's line:
+  // v3.10 set 20%/40%/60%/80%/100% at 0.9125 / 0.975 / 1.0375 /
+  // 1.10 / 1.1625 (equal 0.0625 per 20%), v3.11 extended it with
+  // 120% = 1.225, 140% = 1.2875, 160% = 1.35. The factor is
+  // therefore 0.9125 + (percent - 20) * 0.003125 for every percent:
+  // old labels keep their exact factors (anchors unmoved), values
+  // between interpolate, and 0% lands at 0.85 -- lines tighter than
+  // the font's advance but still a positive line height, so layout
+  // cannot divide by or step zero. The percent is clamped here as
+  // the last line of defence whatever storage held. The factor is
+  // part of the section-cache key (ReaderRenderSpec), so a changed
+  // percent repaginates on next open and progress restores by
+  // offset as before.
+  const int percent = std::clamp<int>(lineSpacing, LINE_SPACING_MIN, LINE_SPACING_MAX);
+  return 0.9125f + static_cast<float>(percent - 20) * 0.003125f;
 }
 
 unsigned long CrossPointSettings::getSleepTimeoutMs() const {

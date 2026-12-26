@@ -7,6 +7,7 @@
 #include <Utf8.h>
 #include <ZipFile.h>
 
+#include <cstdlib>
 #include <deque>
 #include <optional>
 #include <string_view>
@@ -565,6 +566,22 @@ bool BookMetadataCache::buildBookBin(const std::string& epubPath, const BookMeta
     lastSpineTocIndex = spineEntry.tocIndex;
 
     size_t itemSize = rawSize;
+    if (!isZip) {
+      // Chapter-spine TXT hrefs encode their source range
+      // ("txt/<start>-<end>.html"); the cumulative size must be the range
+      // length so book percent / percent jumps map onto chapters by table
+      // lookup. Single-spine TXT/MD ("content.html") keeps the file size.
+      const std::string& href = spineEntry.href;
+      if (href.size() > 12 && href.compare(0, 4, "txt/") == 0 &&
+          href.compare(href.size() - 5, 5, ".html") == 0) {
+        const size_t dash = href.find('-', 4);
+        if (dash != std::string::npos && dash > 4 && dash + 1 < href.size() - 5) {
+          const uint32_t rangeStart = static_cast<uint32_t>(std::strtoul(href.c_str() + 4, nullptr, 10));
+          const uint32_t rangeEnd = static_cast<uint32_t>(std::strtoul(href.c_str() + dash + 1, nullptr, 10));
+          if (rangeEnd > rangeStart) itemSize = rangeEnd - rangeStart;
+        }
+      }
+    }
     if (isZip) {
       itemSize = spineSizes ? (*spineSizes)[i] : 0;
       if (itemSize == 0) {

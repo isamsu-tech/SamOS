@@ -27,6 +27,11 @@
 #include "activities/settings/FontDownloadActivity.h"
 #endif
 #include "activities/util/IntervalSelectionActivity.h"
+#ifdef SAMOS_PRODUCT
+#include "activities/util/SamNumberPadActivity.h"
+#include "components/UIScale.h"
+#include "sam/SamUiFont.h"
+#endif
 #include "components/FontPreloadView.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
@@ -50,10 +55,8 @@ constexpr StrId STYLE_ROW_NAME_IDS[] = {StrId::STR_FOCUS_READING,
                                         StrId::STR_FAKE_BOLD,
                                         StrId::STR_TEXT_AA};
 
-constexpr StrId LINE_SPACING_IDS[] = {StrId::STR_SPACING_20_PERCENT, StrId::STR_SPACING_40_PERCENT,
-                                      StrId::STR_SPACING_60_PERCENT, StrId::STR_SPACING_80_PERCENT,
-                                      StrId::STR_SPACING_100_PERCENT};
-static_assert(std::size(LINE_SPACING_IDS) == CrossPointSettings::LINE_COMPRESSION_COUNT, "line spacing labels");
+constexpr StrId LINE_SPACING_EDITOR_IDS[] = {StrId::STR_SAM_LINE_SPACING_SLIDER,
+                                             StrId::STR_SAM_LINE_SPACING_INPUT};
 constexpr StrId FIRST_LINE_INDENT_IDS[] = {StrId::STR_FIRST_LINE_INDENT_AUTO, StrId::STR_FIRST_LINE_INDENT_INDENT,
                                            StrId::STR_FIRST_LINE_INDENT_NO_INDENT};
 static_assert(std::size(FIRST_LINE_INDENT_IDS) == 3);
@@ -285,6 +288,12 @@ bool TextSettingsActivity::handleCustomInput() {
     return true;  // Consume the inherited hold and release.
   }
   const bool handled = optionPopup_.handleInput(mappedInput, [this] { requestUpdate(); });
+  if (pendingLineSpacingEditor_ >= 0 && !optionPopup_.isActive()) {
+    const int mode = pendingLineSpacingEditor_;
+    pendingLineSpacingEditor_ = -1;
+    openLineSpacingEditor(mode);
+    return true;
+  }
   if (exitPrompt_ != ExitPrompt::None && !optionPopup_.isActive()) {
     const bool accepted = exitPrompt_ == ExitPrompt::Accepted;
     {
@@ -320,6 +329,18 @@ bool TextSettingsActivity::handleButtons() {
 }
 
 void TextSettingsActivity::buildScreen(UiScreen& screen) {
+#ifdef SAMOS_PRODUCT
+  // v3.51: same menu size as the reader menu (SAM_MENU_FONT_ID, bound
+  // by sam::applyUiFont() per 系統字型/字號: 12pt at 小, 14pt at
+  // 中/正常/大, 16pt at 較大/特大). Rebind this screen's FONT_BODY slot
+  // so bodyText (tab labels, row label/value) draws at the menu size;
+  // restored at the end of buildScreen so the shared theme tokens --
+  // refreshed from the body line height before every render, and the
+  // source of this list's ThemeRow row height -- never derive from the
+  // menu size. Drawing is immediate-mode, so restoring after
+  // screen.list() cannot affect this frame.
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, sam::SAM_MENU_FONT_ID);
+#endif
   // Content sits below the preview pane (render() draws header + preview
   // directly) and above the caption band + button hints.
   const int tabTop = afterHeader + previewHeight;
@@ -344,6 +365,12 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
         break;
       case Tab::Layout:
         rowValues_[i] = layoutValueText(i);
+        break;
+      case Tab::Style:
+        // v3.12: 偽粗體 shows its current level （關/輕度/標準/加粗） on the
+        // right of the row. The toggle rows keep only their checkbox, so
+        // no 開/關 text is duplicated beside it.
+        rowValues_[i] = styleRowAt(i) == StyleRow::FakeBold ? styleValueText(i) : "";
         break;
       default:
         break;
@@ -380,10 +407,16 @@ void TextSettingsActivity::buildScreen(UiScreen& screen) {
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.valueInset = 8;               // air between the value and the row edge
   // Keep titles and values at the same list font size; long labels may wrap.
+  // On SamOS bodyText is the menu font (FONT_BODY slot rebound above),
+  // matching the reader menu; valueText inherits listValueText (= bodyText
+  // on INX), so values follow at the same size.
   props.labelText = UITheme::getInstance().hasMainTabs() ? screen.theme().bodyText : screen.theme().smallText;
   props.labelText.maxLines = 2;
   syncTabListViewport(screen, props);
   screen.list(props);
+#ifdef SAMOS_PRODUCT
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(false).bodyFontId);
+#endif
 }
 
 const char* TextSettingsActivity::confirmLabelText() const {
@@ -538,6 +571,35 @@ void TextSettingsActivity::applySize(int listIndex) {
   sdFontSystem.ensureLoaded(renderer);
 }
 
+void TextSettingsActivity::openLineSpacingEditor(int mode) {
+  const int current = std::clamp<int>(SETTINGS.lineSpacing, CrossPointSettings::LINE_SPACING_MIN,
+                                      CrossPointSettings::LINE_SPACING_MAX);
+  auto apply = [this](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      const int value = std::get<IntervalResult>(result.data).value;
+      SETTINGS.lineSpacing = static_cast<uint8_t>(std::clamp(
+          value, static_cast<int>(CrossPointSettings::LINE_SPACING_MIN),
+          static_cast<int>(CrossPointSettings::LINE_SPACING_MAX)));
+      SETTINGS.saveToFile();
+    }
+    requestUpdate();  // preview relayouts from getReaderLineCompression()
+  };
+#ifdef SAMOS_PRODUCT
+  if (mode == 1) {
+    startActivityForResultWith<SamNumberPadActivity>(apply, I18N.get(StrId::STR_LINE_SPACING), current,
+                                                     static_cast<int>(CrossPointSettings::LINE_SPACING_MIN),
+                                                     static_cast<int>(CrossPointSettings::LINE_SPACING_MAX), "%");
+    return;
+  }
+#else
+  (void)mode;
+#endif
+  startActivityForResultWith<IntervalSelectionActivity>(
+      apply, "LineSpacingInterval", StrId::STR_LINE_SPACING, current,
+      CrossPointSettings::LINE_SPACING_MIN, CrossPointSettings::LINE_SPACING_MAX, 1, 10,
+      StrId::STR_SAM_PERCENT_FORMAT, false);
+}
+
 void TextSettingsActivity::confirmLayoutRow(int row) {
   switch (static_cast<LayoutRow>(row)) {
     case LayoutRow::ParaSpacing:
@@ -568,10 +630,12 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
       break;
     }
     case LayoutRow::LineSpacing:
-      optionPopup_.show(StrId::STR_LINE_SPACING, LINE_SPACING_IDS, static_cast<int>(std::size(LINE_SPACING_IDS)),
-                        SETTINGS.lineSpacing, [](int idx) {
-                          SETTINGS.lineSpacing = static_cast<uint8_t>(idx);
-                          SETTINGS.saveToFile();
+      // Free percent 0..160 (v3.40): choose slider or typed input.
+      // The editor itself opens from handleCustomInput() after this
+      // popup dismisses (pendingLineSpacingEditor_).
+      optionPopup_.show(StrId::STR_LINE_SPACING, LINE_SPACING_EDITOR_IDS,
+                        static_cast<int>(std::size(LINE_SPACING_EDITOR_IDS)), 0, [this](int idx) {
+                          pendingLineSpacingEditor_ = idx;
                         });
       requestUpdate();
       break;
@@ -622,11 +686,10 @@ void TextSettingsActivity::confirmLayoutRow(int row) {
 
 std::string TextSettingsActivity::layoutValueText(int row) const {
   switch (static_cast<LayoutRow>(row)) {
-    case LayoutRow::LineSpacing: {
-      const uint8_t v = SETTINGS.lineSpacing;
-      return v < std::size(LINE_SPACING_IDS) ? I18N.get(LINE_SPACING_IDS[v])
-                                             : I18N.get(StrId::STR_SPACING_60_PERCENT);
-    }
+    case LayoutRow::LineSpacing:
+      return std::to_string(std::clamp<int>(SETTINGS.lineSpacing, CrossPointSettings::LINE_SPACING_MIN,
+                                            CrossPointSettings::LINE_SPACING_MAX)) +
+             "%";
     case LayoutRow::ParaSpacing: {
       const uint8_t v = SETTINGS.extraParagraphSpacing;
       return v < std::size(EXTRA_SPACING_IDS) ? I18N.get(EXTRA_SPACING_IDS[v]) : I18N.get(StrId::STR_EXTRA_SPACING_OFF);
