@@ -403,8 +403,12 @@ class BaseTheme {
                           bool backButton = true) const;
   // showClock=false for screens that draw their own clock in the same band
   // (the control center): the header clock would otherwise double it.
+  // titleFontIdOverride != 0 draws the title in that font id instead of
+  // the uiScale title font (SamOS reader menu / chapter list draw their
+  // book/chapter title at the reader-menu size, v3.52).
   static void drawHeaderWithStyle(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
-                                  bool backButton, bool upstreamStyle, bool showClock = true);
+                                  bool backButton, bool upstreamStyle, bool showClock = true,
+                                  int titleFontIdOverride = 0);
   // Fill the battery/clock status chrome (settings + theme metrics) into
   // header props, so FUI-native screens drawing their own interactive header
   // carry the same band as drawHeader. The clock is styled with the

@@ -11,4 +11,7 @@ inline bool hasEpubExtension(const std::string& path) { return hasSuffix(path, "
 inline bool hasXtcExtension(const std::string& path) { return hasSuffix(path, ".xtc"); }
 inline bool hasTxtExtension(const std::string& path) { return hasSuffix(path, ".txt"); }
 inline bool hasMarkdownExtension(const std::string& path) { return hasSuffix(path, ".md"); }
+inline bool hasReflowableBookExtension(const std::string& path) {
+  return hasEpubExtension(path) || hasTxtExtension(path) || hasMarkdownExtension(path);
+}
 }  // namespace FsHelpers

@@ -131,9 +131,12 @@ const std::vector<xtc::ChapterInfo>& Xtc::getChapters() {
 std::string Xtc::getCoverBmpPath() const { return cachePath + "/cover.bmp"; }
 
 bool Xtc::generateCoverBmp() const {
-  // Already generated
-  if (Storage.exists(getCoverBmpPath().c_str())) {
-    return true;
+  // Already generated (an empty file is a stale failure marker; retry)
+  HalFile cachedCover;
+  if (Storage.openFileForRead("XTC", getCoverBmpPath(), cachedCover)) {
+    if (cachedCover.fileSize64() > 0) return true;
+    cachedCover.close();
+    Storage.remove(getCoverBmpPath().c_str());
   }
 
   if (!loaded || !parser) {
@@ -281,9 +284,12 @@ std::string Xtc::getThumbBmpPath() const { return cachePath + "/thumb_[HEIGHT].b
 std::string Xtc::getThumbBmpPath(int height) const { return cachePath + "/thumb_" + std::to_string(height) + ".bmp"; }
 
 bool Xtc::generateThumbBmp(int height) const {
-  // Already generated
-  if (Storage.exists(getThumbBmpPath(height).c_str())) {
-    return true;
+  // Already generated (an empty file is a stale failure marker; retry)
+  HalFile cachedThumb;
+  if (Storage.openFileForRead("XTC", getThumbBmpPath(height), cachedThumb)) {
+    if (cachedThumb.fileSize64() > 0) return true;
+    cachedThumb.close();
+    Storage.remove(getThumbBmpPath(height).c_str());
   }
 
   if (!loaded || !parser) {

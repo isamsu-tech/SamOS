@@ -117,17 +117,20 @@ Layout makeLayout(const GfxRenderer& renderer) {
 }
 
 // +/- drawn with filled bars so it never depends on a font glyph.
-void drawStepper(const GfxRenderer& renderer, const Rect& rect, bool plus, bool pressed, bool fieldSelected) {
-  if (pressed) {
-    renderer.fillRoundedRect(rect.x, rect.y, rect.width, rect.height, 14, Color::Black);
-  } else {
-    renderer.drawRoundedRect(rect.x, rect.y, rect.width, rect.height, fieldSelected ? 3 : 2, 14, true);
-  }
+void drawStepper(const GfxRenderer& renderer, const Rect& rect, bool plus, bool pressed, bool) {
+  // v3.30: hollow triangle only, no box; touch rect unchanged (large).
   const int cx = rect.x + rect.width / 2;
   const int cy = rect.y + rect.height / 2;
-  const bool black = !pressed;
-  renderer.fillRect(cx - 18, cy - 3, 36, 6, black);
-  if (plus) renderer.fillRect(cx - 3, cy - 18, 6, 36, black);
+  const int w = pressed ? 26 : 22, h = pressed ? 20 : 17;
+  if (plus) {
+    renderer.drawLine(cx - w, cy + h, cx, cy - h, 4, true);
+    renderer.drawLine(cx, cy - h, cx + w, cy + h, 4, true);
+    renderer.drawLine(cx + w, cy + h, cx - w, cy + h, 4, true);
+  } else {
+    renderer.drawLine(cx - w, cy - h, cx, cy + h, 4, true);
+    renderer.drawLine(cx, cy + h, cx + w, cy - h, 4, true);
+    renderer.drawLine(cx + w, cy - h, cx - w, cy - h, 4, true);
+  }
 }
 
 void drawOptionRow(const GfxRenderer& renderer, const Rect& rect, const char* label, const char* value,
@@ -394,10 +397,7 @@ void SamAlarmActivity::render(RenderLock&&) {
   snprintf(timeText, sizeof(timeText), "%02u:%02u", static_cast<unsigned>(SETTINGS.samAlarmHour),
            static_cast<unsigned>(SETTINGS.samAlarmMinute));
   SamClockDigits::drawBw(renderer, layout.digitsX, layout.digitsY, timeText, kDigitScale);
-  if (selected == FocusHour || selected == FocusMinute) {
-    const Rect& field = selected == FocusHour ? layout.hourField : layout.minuteField;
-    renderer.drawRoundedRect(field.x, field.y, field.width, field.height, 3, 16, true);
-  }
+  // v3.30: no selected-field box around hour/minute.
 
   drawOptionRow(renderer, layout.enabledRow, tr(STR_SAM_ALARM_ENABLED),
                 SETTINGS.samAlarmEnabled ? tr(STR_SAM_ON) : tr(STR_SAM_OFF), selected == FocusEnabled);
@@ -416,6 +416,14 @@ SamAlarmRingActivity::SamAlarmRingActivity(GfxRenderer& renderer, MappedInputMan
 
 void SamAlarmRingActivity::onEnter() {
   Activity::onEnter();
+#if CROSSPOINT_EMULATED == 0
+  // v3.49: Standby sleeps the CST816S touch for its light-sleep slices
+  // and stays in the stack under this ring, so its onExit touch wake
+  // never runs for the alarm. Wake touch here (RST pulse; no-op when
+  // it never slept) or the ring's tap-to-stop would be dead. Standby
+  // re-sleeps it on the next slice after the ring pops.
+  gpio.wakeTouchFromStandby();
+#endif
   renderer.setOrientation(GfxRenderer::Orientation::Portrait);
   sam::alarmRingStarted();
   startedAt = millis();

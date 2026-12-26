@@ -1,5 +1,6 @@
 #include "SamData.h"
 
+#include <Arduino.h>
 #include <HalStorage.h>
 #include <Logging.h>
 
@@ -47,7 +48,10 @@ char* loadSdFile(const char* path, size_t maxBytes, size_t& sizeOut) {
   if (!buffer) return nullptr;
   size_t readTotal = 0;
   while (readTotal < size) {
-    const int chunk = file.read(buffer + readTotal, static_cast<size_t>(size) - readTotal);
+    // v3.30: chunked reads -- a single 1.5 MB read of zhuyin.tsv could
+    // fail/short-read on SD, leaving the lexicon "not installed".
+    const size_t want = std::min<size_t>(16384, static_cast<size_t>(size) - readTotal);
+    const int chunk = file.read(buffer + readTotal, want);
     if (chunk <= 0) {
       free(buffer);
       return nullptr;
@@ -77,7 +81,10 @@ size_t loadZhuyinLexicon() {
   if (zhuyin_dictionary_loaded()) return zhuyin_dictionary_entries();
   size_t size = 0;
   char* buffer = loadFirstSdFile(kZhuyinPaths, kZhuyinPathCount, kZhuyinMaxBytes, size);
-  if (!buffer) return 0;
+  if (!buffer) {
+    LOG_ERR("SAM", "Zhuyin lexicon not loaded from /samos/zhuyin.tsv (compat paths tried)");
+    return 0;
+  }
   if (!zhuyin_load_dictionary_buffer(buffer, size)) return 0;  // buffer freed by engine on failure
   LOG_INF("SAM", "Zhuyin lexicon: %u entries", static_cast<unsigned>(zhuyin_dictionary_entries()));
   return zhuyin_dictionary_entries();
@@ -129,11 +136,17 @@ namespace {
 // KDICT001: 32-byte header (magic, version, count, indexOffset,
 // dataOffset), index of {u32 recordOffset, u16 headLen, u16 pad} sorted
 // by headword UTF-8 bytes, records of u16 lengths + UTF-8 fields
-// (head, reading, pos, definition).
+// (head, reading, pos, definition). Shipped packs (verified on the
+// SD pack files): indexOffset = 32, dataOffset = 32 + count*8, and
+// the records are packed sequentially from dataOffset to EOF in
+// index order (recordOffsets strictly increasing), so a full scan
+// is one sequential stream, no per-record seeks.
 struct Kdict {
   HalFile file;
   uint32_t count = 0;
   uint32_t indexOffset = 0;
+  uint32_t dataOffset = 0;
+  uint64_t fileSize = 0;
   bool open = false;
 };
 
@@ -151,6 +164,8 @@ bool kdictOpen(const char* const* paths, size_t pathCount, Kdict& dict) {
         memcmp(header, "KDICT001", 8) == 0 && (read32(header + 8) == 1 || read32(header + 8) == 2)) {
       dict.count = read32(header + 12);
       dict.indexOffset = read32(header + 16);
+      dict.dataOffset = read32(header + 20);
+      dict.fileSize = dict.file.fileSize64();
       if (dict.indexOffset >= 32 && dict.count > 0) {
         dict.open = true;
         return true;
@@ -222,6 +237,103 @@ bool kdictLookup(Kdict& dict, const std::string& word, DictEntry& out) {
     }
   }
   return false;
+}
+
+// ---- ECDICT reverse lookup (Chinese -> English) -------------------------
+// ecdict.bin records: head = English, reading = IPA, pos, definition =
+// Traditional glosses, senses separated by '；', glosses by ',' (see
+// licenses/samos/NOTICE-ecdict.md). A gloss segment equal to the query
+// is a translation of it; a segment merely containing the query
+// (自動測試系統 for 測試) is a weaker signal. Host-checked against the
+// shipped pack: 測試 -> test, testing; 電腦 -> computer; 學習 ->
+// learn, study; 時間 -> time, hour.
+bool containsBytes(const char* haystack, size_t haystackLen, const std::string& needle) {
+  if (needle.empty() || needle.size() > haystackLen) return false;
+  for (size_t i = 0; i + needle.size() <= haystackLen; ++i) {
+    if (memcmp(haystack + i, needle.data(), needle.size()) == 0) return true;
+  }
+  return false;
+}
+
+// Length of the gloss delimiter at p (',' ';' or the UTF-8 forms
+// ，；、), 0 when p is not a delimiter.
+size_t glossDelimiterLen(const char* p, size_t remaining) {
+  if (remaining == 0) return 0;
+  if (p[0] == ',' || p[0] == ';') return 1;
+  if (remaining >= 3) {
+    const auto* u = reinterpret_cast<const unsigned char*>(p);
+    if (u[0] == 0xEF && u[1] == 0xBC && (u[2] == 0x8C || u[2] == 0x9B)) return 3;  // ，；
+    if (u[0] == 0xE3 && u[1] == 0x80 && u[2] == 0x81) return 3;                    // 、
+  }
+  return 0;
+}
+
+// Trims one gloss segment in place (by adjusting begin/end) and strips
+// the leading domain tag / part-of-speech prefix ECDICT carries
+// ("[計] 計算機", "n. 測試", "vt. 學習") so an exact-gloss comparison
+// sees the gloss itself.
+void cleanGlossSegment(const char* def, size_t& begin, size_t& end) {
+  for (int pass = 0; pass < 3; ++pass) {
+    while (begin < end && (def[begin] == ' ' || def[begin] == '\t')) ++begin;
+    while (end > begin && (def[end - 1] == ' ' || def[end - 1] == '\t')) --end;
+    if (begin < end && def[begin] == '[') {
+      size_t close = begin + 1;
+      while (close < end && def[close] != ']') ++close;
+      if (close < end) {
+        begin = close + 1;
+        continue;
+      }
+    }
+    // Part-of-speech prefix: [a-z./]+ '.' followed by a space, within
+    // the first bytes of the segment ("n./vt./vi. 學習").
+    size_t i = begin;
+    while (i < end && i - begin < 16 &&
+           ((def[i] >= 'a' && def[i] <= 'z') || def[i] == '.' || def[i] == '/')) {
+      ++i;
+    }
+    if (i > begin && i < end && def[i] == ' ' && def[i - 1] == '.') {
+      begin = i + 1;
+      continue;
+    }
+    break;
+  }
+  while (begin < end && (def[begin] == ' ' || def[begin] == '\t')) ++begin;
+  while (end > begin && (def[end - 1] == ' ' || def[end - 1] == '\t')) --end;
+}
+
+int reverseScore(const char* def, size_t defLen, const std::string& query, size_t headLen,
+                 size_t readingLen) {
+  int best = -1000000;
+  size_t segmentBegin = 0;
+  int segmentIndex = 0;
+  for (size_t pos = 0; pos <= defLen; ++pos) {
+    const size_t delim = pos < defLen ? glossDelimiterLen(def + pos, defLen - pos) : 1;
+    if (delim == 0) continue;
+    size_t begin = segmentBegin;
+    size_t end = pos;
+    cleanGlossSegment(def, begin, end);
+    const size_t segLen = end - begin;
+    int score = -1000000;
+    if (segLen == query.size() && memcmp(def + begin, query.data(), segLen) == 0) {
+      score = 1000 - segmentIndex * 8;
+    } else if (segLen > query.size() &&
+               (memcmp(def + begin, query.data(), query.size()) == 0 ||
+                memcmp(def + end - query.size(), query.data(), query.size()) == 0)) {
+      score = 700 - segmentIndex * 8 - static_cast<int>(segLen - query.size());
+    } else if (containsBytes(def + begin, segLen, query)) {
+      score = 400 - segmentIndex * 8 - static_cast<int>(segLen - query.size()) * 2;
+    }
+    if (score > best) best = score;
+    segmentBegin = pos + delim;
+    ++segmentIndex;
+    pos += delim - 1;
+  }
+  if (best == -1000000) best = 100;  // substring hit spanning a delimiter
+  if (headLen <= 2) best -= 120;     // abbreviation headwords (t, st, tp)
+  best -= static_cast<int>(std::min<size_t>(headLen, 16)) * 3;
+  best -= static_cast<int>(std::min<size_t>(defLen / 24, 20));
+  if (readingLen == 0) best -= 25;  // no IPA: usually an abbreviation entry
+  return best;
 }
 
 // Small built-in fallback (self-written definitions, from SamReader)
@@ -302,6 +414,141 @@ bool SamDict::lookup(const std::string& rawWord, DictEntry& out) {
     candidate.resize(cut);
   }
   return false;
+}
+
+size_t SamDict::lookupEnglishForChinese(const std::string& chinese, std::vector<DictEntry>& out,
+                                        size_t maxResults, ReverseStatus* status) {
+  out.clear();
+  if (status) *status = ReverseStatus::NoMatch;
+  if (chinese.empty() || maxResults == 0 || isEnglishWord(chinese)) return 0;
+  const unsigned long startedMs = millis();
+  // Stream the records sequentially from dataOffset instead of loading
+  // the whole 4.2 MB pack into one contiguous PSRAM block (v3.50):
+  // that allocation silently failed whenever the largest free PSRAM
+  // block was smaller than the pack -- the normal state after the
+  // Zhuyin keyboard (its ~4 MB lexicon was just released, leaving
+  // holes) with ZhConvert tables / TTF prefix / glyph arena resident
+  // -- and the caller appended nothing, so a Chinese lookup showed
+  // only the Chinese definition. One 32 KB buffer, ~130 sequential
+  // SD reads, nothing held after return.
+  Kdict dict;
+  if (!kdictOpen(kEcdictPaths, kEcdictPathCount, dict)) {
+    const bool present = sdFileExists(kEcdictPaths, kEcdictPathCount);
+    if (status) *status = present ? ReverseStatus::PackUnreadable : ReverseStatus::PackMissing;
+    LOG_ERR("SAM", "ECDICT reverse '%s': pack %s", chinese.c_str(),
+            present ? "present but unreadable" : "not found on SD");
+    return 0;
+  }
+  if (dict.count > 200000 || dict.dataOffset < 32 ||
+      static_cast<uint64_t>(dict.dataOffset) >= dict.fileSize ||
+      static_cast<uint64_t>(dict.indexOffset) + static_cast<uint64_t>(dict.count) * 8 >
+          dict.fileSize) {
+    if (status) *status = ReverseStatus::PackUnreadable;
+    LOG_ERR("SAM", "ECDICT reverse '%s': implausible header count=%u index=%u data=%u size=%llu",
+            chinese.c_str(), static_cast<unsigned>(dict.count),
+            static_cast<unsigned>(dict.indexOffset), static_cast<unsigned>(dict.dataOffset),
+            static_cast<unsigned long long>(dict.fileSize));
+    return 0;
+  }
+  struct StreamReader {
+    HalFile& file;
+    char* buffer;
+    size_t capacity;
+    size_t pos = 0;
+    size_t filled = 0;
+    bool readExact(char* dst, size_t want) {
+      while (want > 0) {
+        if (pos == filled) {
+          const int chunk = file.read(buffer, capacity);
+          if (chunk <= 0) return false;
+          filled = static_cast<size_t>(chunk);
+          pos = 0;
+        }
+        const size_t take = std::min(want, filled - pos);
+        memcpy(dst, buffer + pos, take);
+        pos += take;
+        dst += take;
+        want -= take;
+      }
+      return true;
+    }
+  };
+  constexpr size_t kStreamBytes = 32u * 1024;
+  char* streamBuffer = static_cast<char*>(psramAlloc(kStreamBytes));
+  if (!streamBuffer || !dict.file.seek(dict.dataOffset)) {
+    free(streamBuffer);
+    if (status) *status = ReverseStatus::PackUnreadable;
+    LOG_ERR("SAM", "ECDICT reverse '%s': stream setup failed", chinese.c_str());
+    return 0;
+  }
+  StreamReader reader{dict.file, streamBuffer, kStreamBytes};
+  struct Scored {
+    int score;
+    DictEntry entry;
+  };
+  std::vector<Scored> best;
+  best.reserve(maxResults);
+  uint32_t hits = 0;
+  uint32_t scanned = 0;
+  bool truncated = false;
+  std::string fields[4];
+  for (uint32_t i = 0; i < dict.count; ++i) {
+    uint8_t lengths[8];
+    if (!reader.readExact(reinterpret_cast<char*>(lengths), sizeof(lengths))) {
+      truncated = true;
+      break;
+    }
+    const uint16_t lens[4] = {read16(lengths), read16(lengths + 2), read16(lengths + 4),
+                              read16(lengths + 6)};
+    if (lens[0] == 0 || lens[0] > 255 || lens[1] > 511 || lens[2] > 127 || lens[3] > 8191) {
+      truncated = true;  // desync: not the packed layout this scan assumes
+      break;
+    }
+    bool ok = true;
+    for (int f = 0; f < 4 && ok; ++f) {
+      fields[f].assign(lens[f], '\0');
+      ok = lens[f] == 0 || reader.readExact(fields[f].data(), lens[f]);
+    }
+    if (!ok) {
+      truncated = true;
+      break;
+    }
+    ++scanned;
+    if (!containsBytes(fields[3].data(), fields[3].size(), chinese)) continue;
+    ++hits;
+    const int score = reverseScore(fields[3].data(), fields[3].size(), chinese, lens[0], lens[1]);
+    if (best.size() == maxResults && score < best.back().score) continue;
+    DictEntry entry;
+    entry.head = fields[0];
+    entry.reading = fields[1];
+    entry.pos = fields[2];
+    entry.definition = fields[3];
+    entry.english = true;
+    // Insert keeping score descending, headword ascending on ties
+    // (records are in headword order, so ties stay stable).
+    size_t at = 0;
+    while (at < best.size() &&
+           (best[at].score > score || (best[at].score == score && best[at].entry.head < entry.head))) {
+      ++at;
+    }
+    if (at < maxResults) {
+      best.insert(best.begin() + static_cast<long>(at), Scored{score, std::move(entry)});
+      if (best.size() > maxResults) best.pop_back();
+    }
+  }
+  free(streamBuffer);
+  out.reserve(best.size());
+  for (auto& scored : best) out.push_back(std::move(scored.entry));
+  if (status) {
+    *status = !out.empty() ? ReverseStatus::Ok
+              : truncated  ? ReverseStatus::PackUnreadable
+                           : ReverseStatus::NoMatch;
+  }
+  LOG_INF("SAM", "ECDICT reverse '%s': scanned %u/%u, %u gloss hits, %u shown, %lu ms%s",
+          chinese.c_str(), static_cast<unsigned>(scanned), static_cast<unsigned>(dict.count),
+          static_cast<unsigned>(hits), static_cast<unsigned>(out.size()),
+          static_cast<unsigned long>(millis() - startedMs), truncated ? " (truncated)" : "");
+  return out.size();
 }
 
 // ---- Pronunciation pack (KPRON001) --------------------------------------

@@ -293,16 +293,19 @@ class EpubReaderActivity final : public ReaderActivity {
   // page-turn/chapter-open builds: a watermark that stops moving for this
   // long is hung, so the build stops and the reader lands on the furthest
   // page actually built instead of freezing on the indexing popup.
-  // v2.7: there is deliberately NO absolute cap. The old 120 s cap (and a
-  // per-chunk stall that fired even when the chunk had laid out its page)
-  // killed every large jump whose target was simply far away -- a TXT /
-  // single-spine EPUB jump re-lays the spine prefix, so jumping more than
-  // ~10 chapters past the partial watermark timed out, landed on the
-  // fallback page near the origin, and read as "indexing failed". A build
-  // whose byte/page watermark keeps advancing is making progress however
-  // long it takes (upstream had no cap at all); Back/touch still cancels,
-  // and the popup shows progress throughout.
+  // v2.7 removed the absolute cap because a far jump in a single-spine
+  // book legitimately re-laid the whole prefix and the cap read as
+  // "indexing failed". v3.6 bounds the foreground again, but differently:
+  // TXT is chapter-spined (a chapter jump builds one chapter, well inside
+  // the budget), and for a giant single-spine EPUB the budget expiry is
+  // not a failure -- the reader immediately shows the furthest built page
+  // while the same build continues in the background and auto-lands on
+  // the target (unresolvedRestore_), with saveProgress() refusing to
+  // persist the fallback meanwhile. What it must never do again is hold
+  // the indexing popup for minutes (10 MB book, ~5 min open) with the
+  // reader unable to read anything. Back/touch still cancels outright.
   static constexpr unsigned long FOREGROUND_BUILD_STALL_MS = 15000;
+  static constexpr unsigned long FOREGROUND_BUILD_BUDGET_MS = 12000;
   // Ignores the tail of the contact/press that triggered the build (e.g. a
   // long-press chapter skip still held when indexing starts). Short: a tap
   // that turned the page was already released before the build armed.
@@ -363,17 +366,33 @@ class EpubReaderActivity final : public ReaderActivity {
   // parser past the lookahead window -- eventually finalizing the spine --
   // so a later chapter/percent jump lands on an already-built watermark
   // instead of foreground-indexing to it. Slices run only after this much
-  // input/render idle, yield on the next input edge, stay heap-gated, and
-  // deliberately do NOT count as backgroundBuildWanted(), so the loop keeps
-  // its power-saving delay/downclock and auto-sleep timing is untouched
-  // (sleep suspends the build as a partial, keeping the progress). A
-  // partial with no live parser is only catch-up-started after the longer
-  // idle, because that re-lays the watermark prefix (the v2.5 lesson:
-  // never start that work speculatively while the reader is active).
-  static constexpr unsigned long IDLE_PREBUILD_AFTER_MS = 4000;
-  static constexpr unsigned long IDLE_PREBUILD_CATCHUP_AFTER_MS = 15000;
+  // input/render idle, yield on the next input edge, and stay heap-gated.
+  // v3.5 (stock-speed comparison): idle prebuild DOES count as
+  // backgroundBuildWanted(), so the loop neither delays 50 ms between
+  // 40 ms slices nor downclocks for power saving while it runs -- that
+  // duty cycle (~44% at the reduced clock, HalPowerManager
+  // IDLE_POWER_SAVING_MS=3000 vs the old 4000 ms start) meant a 10 MB+
+  // single-spine book effectively never finished building in the
+  // background, so every far chapter/percent jump paid the prefix layout
+  // in the foreground. Stock firmware avoids this by making jumps a
+  // table lookup; SamOS keeps its HTML/CSS/TOC reader and instead
+  // finishes the spine build once, at full speed, while the reader sits
+  // on a page. Auto-sleep timing is untouched (activity time is
+  // input-driven; sleep suspends the build as a partial, keeping the
+  // watermark). A partial with no live parser is catch-up-started after
+  // the longer idle, because that re-lays the watermark prefix.
+  static constexpr unsigned long IDLE_PREBUILD_AFTER_MS = 1500;
+  static constexpr unsigned long IDLE_PREBUILD_CATCHUP_AFTER_MS = 3000;
   static constexpr unsigned long IDLE_PREBUILD_TICK_MS = 40;
   static constexpr int IDLE_PREBUILD_PAGES_PER_TICK = 32;
+  // v3.6: idle prebuild is capped this far ahead of the reader. Building a
+  // whole giant spine at full speed while the reader sits on a page made
+  // every turn/render compete with layout+SD for the rest of the session
+  // (and a partial catch-up re-lays the watermark prefix from the top);
+  // chapter-sized spines still finalize, and a far jump past the cap is
+  // bounded by FOREGROUND_BUILD_BUDGET_MS + deferred background landing
+  // instead of needing the whole book pre-laid.
+  static constexpr int IDLE_PREBUILD_MAX_AHEAD_PAGES = 512;
   unsigned long lastReaderInputMs_ = 0;
   // Spine whose idle prebuild failed (OOM/IO): idle work stays off for it
   // for this reader session, instead of retrying every tick and disturbing
@@ -463,6 +482,10 @@ class EpubReaderActivity final : public ReaderActivity {
   std::string textRowName(int row) const;
   std::string textRowValue(int row) const;
   void showTextRowPopup(int row);
+  // Line-spacing editor chosen in the chooser popup (0 slider,
+  // 1 number input); opened from loop() once the popup dismissed.
+  int pendingLineSpacingEditor = -1;
+  void openLineSpacingEditor(int mode);
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
   void paintOverlayPopup();

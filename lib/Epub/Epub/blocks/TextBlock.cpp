@@ -406,24 +406,43 @@ void TextBlock::renderVertical(const GfxRenderer& renderer, const int fontId, co
           continue;
         }
         const auto kind = vertical_text::classify(cp);
+        // Paired brackets are drawn as their counterpart (see
+        // vertical_text::rotatedCounterpart): the rotated path turns them
+        // the wrong way, so the counterpart is what lands as the correct
+        // vertical form. Every counterpart is a BMP CJK/fullwidth
+        // codepoint, hence the fixed 3-byte encoding. The substitution
+        // also applies while scanning, so the font cache records the
+        // glyph that will actually be drawn, not the original.
+        char drawGlyph[8];
+        memcpy(drawGlyph, glyph, cpBytes + 1);
+        if (kind == vertical_text::GlyphKind::RotatedBracket) {
+          const uint32_t drawCp = vertical_text::rotatedCounterpart(cp);
+          if (drawCp != cp) {
+            drawGlyph[0] = static_cast<char>(0xE0 | (drawCp >> 12));
+            drawGlyph[1] = static_cast<char>(0x80 | ((drawCp >> 6) & 0x3F));
+            drawGlyph[2] = static_cast<char>(0x80 | (drawCp & 0x3F));
+            drawGlyph[3] = '\0';
+          }
+        }
         if (kind == vertical_text::GlyphKind::RotatedBracket && !scanning) {
-          const int rotX = colLeft + (cellWidth - ascender) / 2;
-          renderer.drawTextRotated90CW(fontId, rotX, cursorY + advance, glyph, true, glyphStyle);
+          // Same anchor compensation as the rotated Latin run above: the
+          // rotated glyph's em box sits ascender/6 right of the column
+          // centre without it, because ascender exceeds the em advance.
+          const int rotX = colLeft + (cellWidth - ascender) / 2 - ascender / 6;
+          renderer.drawTextRotated90CW(fontId, rotX, cursorY + advance, drawGlyph, true, glyphStyle);
         } else {
+          // Upright glyphs centre by their advance. Sentence punctuation
+          // needs no extra nudge: Traditional Chinese faces already centre
+          // that ink in its em box (see vertical_text::classify).
           int glyphX = colLeft + (cellWidth - advance) / 2;
-          int glyphY = cursorY;
+          const int glyphY = cursorY;
           if ((glyphStyle & EpdFontFamily::SUP) != 0) {
             glyphX += ascender / 4;
           } else if ((glyphStyle & EpdFontFamily::SUB) != 0) {
             glyphX -= ascender / 4;
           }
-          if (kind == vertical_text::GlyphKind::SentencePunct) {
-            // Fullwidth sentence punctuation ink sits bottom-left in its em
-            // box; nudge it toward the column centre.
-            glyphX += advance / 4;
-            glyphY -= advance / 4;
-          }
-          renderer.drawText(fontId, glyphX, glyphY, glyph, true, glyphStyle, BidiUtils::BidiBaseDir::AUTO, tracking);
+          renderer.drawText(fontId, glyphX, glyphY, drawGlyph, true, glyphStyle, BidiUtils::BidiBaseDir::AUTO,
+                            tracking);
         }
         cursorY += advance;
       }

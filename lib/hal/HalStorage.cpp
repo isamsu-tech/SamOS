@@ -11,6 +11,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <ctime>
 
 #if FREEINK_DEVICE_READPICO
 #include <BoardReadPico.h>
@@ -22,6 +23,28 @@ namespace {
 #if FREEINK_CAP_USB_MSC
 freeink::UsbMassStorage usbMassStorage;
 #endif
+
+// SdFat timestamps: without a callback every file is stamped with the
+// build year's Jan 1 placeholder and writes never update the modify
+// time, so progress.bin's mtime carried no information about when the
+// reading position last moved -- the WebDAV sync's recency comparison
+// was comparing that placeholder against the phone's real upload time.
+// Stamp files with the RTC-backed local clock instead (halClock.begin()
+// runs before Storage.begin() in main.cpp); an unset clock keeps the
+// placeholder rather than inventing a date.
+void sdDateTime(uint16_t* date, uint16_t* time) {
+  const time_t now = std::time(nullptr);
+  std::tm local{};
+  if (now < 1704067200 || !localtime_r(&now, &local)) {  // before 2024: clock unset
+    *date = FS_DATE(2026, 1, 1);
+    *time = FS_TIME(0, 0, 0);
+    return;
+  }
+  *date = FS_DATE(static_cast<uint16_t>(local.tm_year + 1900), static_cast<uint8_t>(local.tm_mon + 1),
+                  static_cast<uint8_t>(local.tm_mday));
+  *time = FS_TIME(static_cast<uint8_t>(local.tm_hour), static_cast<uint8_t>(local.tm_min),
+                  static_cast<uint8_t>(local.tm_sec));
+}
 }  // namespace
 
 HalStorage HalStorage::instance;
@@ -34,6 +57,7 @@ HalStorage::HalStorage() {
 // begin() and ready() are only called from setup, no need to acquire mutex for them
 
 bool HalStorage::begin() {
+  SdFile::dateTimeCallback(sdDateTime);
   const bool mounted = SDCard.begin();
 #if FREEINK_DEVICE_READPICO
   if (!mounted) {

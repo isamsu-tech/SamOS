@@ -77,6 +77,17 @@ static_assert(indexToMenuItem(3, true, true) == HomeMenuItem::APPS);
 static_assert(indexToMenuItem(5, true, true) == HomeMenuItem::SETTINGS_MENU);
 static_assert(indexToMenuItem(2, false, false) == HomeMenuItem::FILE_TRANSFER);
 static_assert(indexToMenuItem(4, false, false) == HomeMenuItem::APPS);
+// A cached thumbnail counts only with bytes; an empty file is the legacy
+// "no cover" marker and must not block retrying generation.
+bool coverThumbReady(const std::string& path) {
+  HalFile file;
+  if (!Storage.openFileForRead("HOME", path, file)) return false;
+  if (file.fileSize() > 0) return true;
+  file.close();
+  Storage.remove(path.c_str());
+  return false;
+}
+
 static_assert(menuItemToIndex(HomeMenuItem::APPS, false, true) == 2);
 static_assert(menuItemToIndex(HomeMenuItem::SETTINGS_MENU, true, true) == 5);
 }  // namespace
@@ -187,8 +198,7 @@ void HomeActivity::resolveGridCoverPaths() {
 }
 
 void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoading, Rect& popupRect) {
-  if (!book.coverBmpPath.empty() && Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, height).c_str()))
-    return;
+  if (!book.coverBmpPath.empty() && coverThumbReady(UITheme::getCoverThumbPath(book.coverBmpPath, height))) return;
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -197,7 +207,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = epub->getThumbBmpPath();
-    if (Storage.exists(epub->getThumbBmpPath(height).c_str())) return;
+    if (coverThumbReady(epub->getThumbBmpPath(height))) return;
     if (!showingLoading) {
       showingLoading = true;
       popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -213,7 +223,7 @@ void HomeActivity::loadGridCover(RecentBook& book, int height, bool& showingLoad
       return;
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
-    if (Storage.exists(xtc->getThumbBmpPath(height).c_str())) return;
+    if (coverThumbReady(xtc->getThumbBmpPath(height))) return;
     if (!showingLoading) {
       showingLoading = true;
       popupRect = GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -288,8 +298,9 @@ void HomeActivity::loadRecentCovers(int coverHeight) {
           continue;
         }
         if (cachedCover.fileSize() == 0) {
-          // EPUB uses an empty thumbnail as a persistent "no supported cover" marker.
-          if (isEpub && !useFullCover) continue;
+          // Legacy empty-thumbnail failure marker: drop it and retry below
+          // (Epub's versioned marker still prevents re-parsing coverless
+          // books on every home visit).
           invalidCache = true;
         } else {
           Bitmap bitmap(cachedCover);

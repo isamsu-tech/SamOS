@@ -260,8 +260,6 @@ void AppsMenuActivity::onEnter() {
   nav.selected = std::clamp(static_cast<int>(nav.selected), 0, std::max(0, getVisibleAppCount() - 1));
   samFullRender = true;
   samRenderedSelected = -1;
-  samNotice[0] = '\0';
-  samNoticeShown = false;
 #endif
 }
 
@@ -343,10 +341,6 @@ void AppsMenuActivity::activateIndex(const int index) {
 
 bool AppsMenuActivity::handleCustomInput() {
 #ifdef SAMOS_PRODUCT
-  if (samNoticeShown && static_cast<long>(millis() - samNoticeUntil) >= 0) {
-    samNoticeShown = false;
-    requestUpdate();
-  }
   const int visibleCount = getVisibleAppCount();
   int tapX = 0;
   int tapY = 0;
@@ -493,27 +487,24 @@ void AppsMenuActivity::drawFooter() {
 void AppsMenuActivity::onBackButton() { activityManager.goHome(); }
 
 #ifdef SAMOS_PRODUCT
-// ---- SamOS app grid (3 per row) ----------------------------------------------
+// ---- SamOS app grid (2 columns) ---------------------------------------------
 // Same refresh policy as SamOS home: one FAST (differential) refresh per
-// change; focus moves redraw only the old/new cells, the notice its own band.
+// change; focus moves redraw only the old/new cells.
 namespace {
 constexpr int kSamPad = 20;
 constexpr int kSamGap = 8;
-constexpr int kSamTitleH = 56;  // title band (v2.1: slimmer so cells are taller)
-constexpr int kSamNoticeGap = 10;
-constexpr int kSamNoticeH = 32;
+constexpr int kSamTitleH = 56;  // title band above the grid
 // With apps hidden the remaining rows must not stretch into slabs: cap the
-// card height (the full 6-row grid is ~95 px, 5 rows ~116 px, so neither
-// changes; 4 or fewer rows stop growing at the cap, top-aligned).
-constexpr int kSamMaxCellH = 120;
+// card height and centre the grid in its band instead, so the whitespace
+// above and below the grid stays equal at any visible count.
+constexpr int kSamMaxCellH = 132;
 
-// SamOS app icons: no stock bitmap set covers all eleven apps (music / recorder /
-// dictionary / pomodoro have none, and the rest mix 32/48/56 px styles), so every
-// icon is drawn with the same primitives in one 64x64 box at a 4 px stroke —
-// uniform size and weight, crisp 1-bit ink on e-ink, zero extra flash assets.
-// Coordinates below are relative to the box's top-left corner.
-constexpr int kSamIconSize = 64;
-constexpr int kSamIconStroke = 4;
+// SamOS app icons: no stock bitmap set covers all twelve apps in one style,
+// so every icon is drawn with the same primitives in a 64-unit box scaled to
+// the cell (apps-mockup-v2.png: thin line icons, enlarged, left of the
+// label) at a 3 px stroke -- uniform size and weight, crisp 1-bit ink on
+// e-ink, zero extra flash assets. Coordinates below are in the 64 box.
+constexpr int kSamIconStroke = 3;
 
 // Thick line with round-ish caps. GfxRenderer::drawLine's width only offsets +y
 // (a vertical line stays 1 px wide), so stamp a square brush along the segment.
@@ -543,115 +534,142 @@ void samRing(const GfxRenderer& renderer, const int cx, const int cy, const int 
 }
 
 void drawSamAppIcon(const GfxRenderer& renderer, const appVisibility::AppId id, const int ox, const int oy,
-                    const bool ink = true) {
+                    const int size, const bool ink = true) {
   using appVisibility::AppId;
+  const auto S = [size](const int v) { return v * size / 64; };
   const auto line = [&](const int x1, const int y1, const int x2, const int y2, const int w = kSamIconStroke) {
-    samLine(renderer, ox + x1, oy + y1, ox + x2, oy + y2, w, ink);
+    samLine(renderer, ox + S(x1), oy + S(y1), ox + S(x2), oy + S(y2), w, ink);
+  };
+  const auto disc = [&](const int cx, const int cy, const int r) {
+    samDisc(renderer, ox + S(cx), oy + S(cy), std::max(2, S(r)), ink);
+  };
+  const auto ring = [&](const int cx, const int cy, const int r) {
+    samRing(renderer, ox + S(cx), oy + S(cy), std::max(3, S(r)), ink);
+  };
+  const auto rect = [&](const int x, const int y, const int w, const int h) {
+    renderer.drawRect(ox + S(x), oy + S(y), S(w), S(h), kSamIconStroke, ink);
+  };
+  const auto rrect = [&](const int x, const int y, const int w, const int h, const int radius) {
+    renderer.drawRoundedRect(ox + S(x), oy + S(y), S(w), S(h), kSamIconStroke, std::max(2, S(radius)), ink);
+  };
+  const auto text = [&](const char* str, const int cx, const int cy, const int fontId) {
+    const int width = renderer.getTextWidth(fontId, str, EpdFontFamily::BOLD);
+    renderer.drawText(fontId, ox + S(cx) - width / 2, oy + S(cy) - renderer.getLineHeight(fontId) / 2, str, ink,
+                      EpdFontFamily::BOLD);
   };
   switch (id) {
-    case AppId::Reading:  // open book
-      line(32, 14, 12, 8);
-      line(12, 8, 12, 50);
-      line(12, 50, 32, 56);
-      line(32, 14, 52, 8);
-      line(52, 8, 52, 50);
-      line(52, 50, 32, 56);
-      line(32, 14, 32, 56);
-      line(18, 20, 26, 22, 3);
-      line(18, 30, 26, 32, 3);
-      line(38, 22, 46, 20, 3);
-      line(38, 32, 46, 30, 3);
+    case AppId::Reading:  // open book with text lines
+      line(32, 15, 20, 9);
+      line(20, 9, 9, 11);
+      line(9, 11, 9, 50);
+      line(9, 50, 20, 48);
+      line(20, 48, 32, 54);
+      line(32, 15, 44, 9);
+      line(44, 9, 55, 11);
+      line(55, 11, 55, 50);
+      line(55, 50, 44, 48);
+      line(44, 48, 32, 54);
+      line(32, 15, 32, 54);
+      line(15, 21, 26, 19, 2);
+      line(15, 29, 26, 27, 2);
+      line(15, 37, 26, 35, 2);
+      line(38, 19, 49, 21, 2);
+      line(38, 27, 49, 29, 2);
+      line(38, 35, 49, 37, 2);
       break;
-    case AppId::Music:  // beamed eighth notes
-      samDisc(renderer, ox + 18, oy + 50, 8, ink);
-      samDisc(renderer, ox + 46, oy + 44, 8, ink);
-      line(26, 50, 26, 14);
-      line(54, 44, 54, 8);
-      line(26, 12, 54, 6, 6);
+    case AppId::Music:  // beamed eighth notes, outline heads
+      ring(17, 49, 8);
+      ring(45, 43, 8);
+      line(25, 49, 25, 15);
+      line(53, 43, 53, 9);
+      line(25, 15, 53, 9, 5);
       break;
     case AppId::Recorder:  // microphone
-      renderer.drawRoundedRect(ox + 24, oy + 6, 16, 32, kSamIconStroke, 8, ink);
-      samDisc(renderer, ox + 32, oy + 18, 3, ink);
-      line(14, 28, 14, 40);
-      line(14, 40, 22, 50);
-      line(22, 50, 42, 50);
-      line(42, 50, 50, 40);
-      line(50, 40, 50, 28);
-      line(32, 50, 32, 58);
-      line(22, 58, 42, 58);
+      rrect(24, 5, 16, 30, 8);
+      disc(32, 16, 3);
+      line(14, 26, 14, 38);
+      line(14, 38, 22, 47);
+      line(22, 47, 42, 47);
+      line(42, 47, 50, 38);
+      line(50, 38, 50, 26);
+      line(32, 47, 32, 56);
+      line(22, 56, 42, 56);
       break;
-    case AppId::Dictionary:  // closed book with bookmark ribbon
-      renderer.drawRect(ox + 12, oy + 8, 40, 48, kSamIconStroke, ink);
-      line(20, 11, 20, 53);
-      line(38, 8, 38, 24, 3);
-      line(38, 24, 42, 19, 3);
-      line(42, 19, 46, 24, 3);
-      line(46, 24, 46, 8, 3);
-      line(27, 34, 45, 34, 3);
-      line(27, 43, 45, 43, 3);
+    case AppId::Dictionary:  // closed book with an A on the cover
+      rrect(14, 6, 36, 52, 3);
+      line(22, 6, 22, 58);
+      text("A", 37, 33, UI_12_FONT_ID);
       break;
-    case AppId::Sudoku:  // 3x3 grid with given-number dots
-      renderer.drawRect(ox + 10, oy + 10, 45, 45, kSamIconStroke, ink);
-      line(25, 12, 25, 53, 3);
-      line(40, 12, 40, 53, 3);
-      line(12, 25, 53, 25, 3);
-      line(12, 40, 53, 40, 3);
-      samDisc(renderer, ox + 17, oy + 17, 3, ink);
-      samDisc(renderer, ox + 47, oy + 32, 3, ink);
-      samDisc(renderer, ox + 32, oy + 47, 3, ink);
+    case AppId::Sudoku:  // 3x3 grid with given numbers
+      rect(9, 9, 46, 46);
+      line(24, 9, 24, 55, 2);
+      line(40, 9, 40, 55, 2);
+      line(9, 24, 55, 24, 2);
+      line(9, 40, 55, 40, 2);
+      text("5", 17, 17, SMALL_FONT_ID);
+      text("3", 32, 32, SMALL_FONT_ID);
+      text("8", 47, 47, SMALL_FONT_ID);
       break;
-    case AppId::Pomodoro:  // tomato with clock hands
-      samRing(renderer, ox + 32, oy + 36, 22, ink);
-      line(32, 36, 32, 22);
-      line(32, 36, 42, 41);
-      line(32, 14, 32, 6);
-      line(32, 9, 20, 4, 3);
-      line(32, 9, 44, 4, 3);
+    case AppId::Pomodoro:  // stopwatch
+      ring(32, 37, 21);
+      line(32, 37, 32, 24);
+      line(32, 37, 41, 42);
+      line(32, 16, 32, 9);
+      line(24, 7, 40, 7, 4);
       break;
-    case AppId::FileTransfer:  // up / down arrows
-      line(22, 50, 22, 18);
-      line(12, 28, 22, 14);
-      line(32, 28, 22, 14);
-      line(42, 14, 42, 46);
-      line(32, 36, 42, 50);
-      line(52, 36, 42, 50);
+    case AppId::FileTransfer:  // up / down arrows over a baseline
+      line(22, 46, 22, 16);
+      line(13, 25, 22, 13);
+      line(31, 25, 22, 13);
+      line(42, 13, 42, 43);
+      line(33, 34, 42, 46);
+      line(51, 34, 42, 46);
+      line(12, 56, 52, 56);
       break;
-    case AppId::ReadingStats:  // bar chart
-      line(12, 10, 12, 54);
-      line(12, 54, 54, 54);
-      renderer.fillRect(ox + 18, oy + 38, 8, 16, ink);
-      renderer.fillRect(ox + 30, oy + 26, 8, 28, ink);
-      renderer.fillRect(ox + 42, oy + 16, 8, 38, ink);
+    case AppId::ReadingStats:  // bar chart with a trend line
+      line(10, 8, 10, 55);
+      line(10, 55, 56, 55);
+      rect(16, 38, 8, 17);
+      rect(29, 28, 8, 27);
+      rect(42, 18, 8, 37);
+      line(18, 32, 32, 22, 2);
+      line(32, 22, 50, 10, 2);
+      disc(50, 10, 3);
       break;
     case AppId::Wallpaper:  // picture frame, sun and mountains
-      renderer.drawRect(ox + 8, oy + 12, 48, 40, kSamIconStroke, ink);
-      samDisc(renderer, ox + 20, oy + 24, 5, ink);
-      line(10, 48, 24, 32);
+      rect(6, 12, 52, 40);
+      ring(19, 23, 5);
+      line(8, 50, 24, 32);
       line(24, 32, 34, 42);
-      line(34, 42, 42, 34);
-      line(42, 34, 54, 48);
+      line(34, 42, 43, 34);
+      line(43, 34, 56, 50);
       break;
     case AppId::Calculator:  // calculator body, display strip, keypad dots
-      renderer.drawRoundedRect(ox + 14, oy + 6, 36, 52, kSamIconStroke, 6, ink);
-      renderer.drawRect(ox + 20, oy + 12, 24, 10, 3, ink);
+      rrect(16, 5, 32, 54, 5);
+      rect(21, 11, 22, 10);
       for (const int ky : {30, 40, 50})
-        for (const int kx : {22, 32, 42}) samDisc(renderer, ox + kx, oy + ky, 3, ink);
+        for (const int kx : {24, 32, 40}) disc(kx, ky, 2);
       break;
-    case AppId::Xiaozhi:  // round robot face with antenna (line redraw, console-logo style)
-      line(32, 14, 32, 8, 4);
-      samDisc(renderer, ox + 32, oy + 6, 4, ink);
-      renderer.drawRoundedRect(ox + 6, oy + 14, 52, 36, kSamIconStroke, 18, ink);
-      samDisc(renderer, ox + 22, oy + 32, 3, ink);
-      samDisc(renderer, ox + 42, oy + 32, 3, ink);
-      line(26, 50, 32, 58, 4);
-      line(38, 50, 32, 58, 4);
+    case AppId::Xiaozhi:  // robot face with antenna, ears and a smile
+      line(32, 16, 32, 9);
+      disc(32, 6, 4);
+      rrect(7, 16, 50, 34, 14);
+      line(4, 28, 4, 38, 4);
+      line(60, 28, 60, 38, 4);
+      disc(22, 31, 3);
+      disc(42, 31, 3);
+      line(24, 40, 28, 44, 2);
+      line(28, 44, 36, 44, 2);
+      line(36, 44, 40, 40, 2);
       break;
-    case AppId::Todo:  // checklist with checkmark
-      renderer.drawRoundedRect(ox + 14, oy + 8, 36, 48, kSamIconStroke, 6, ink);
-      line(22, 20, 28, 26, 4);
-      line(28, 26, 42, 14, 4);
-      line(22, 38, 42, 38, 3);
-      line(22, 48, 36, 48, 3);
+    case AppId::Todo:  // clipboard with checked rows
+      rrect(15, 9, 34, 48, 4);
+      rrect(24, 4, 16, 10, 3);
+      for (const int ry : {24, 36, 48}) {
+        line(21, ry, 24, ry + 3, 2);
+        line(24, ry + 3, 29, ry - 3, 2);
+        line(34, ry, 44, ry, 2);
+      }
       break;
     default:
       break;
@@ -664,45 +682,38 @@ void drawSamAppIcon(const GfxRenderer& renderer, const appVisibility::AppId id, 
 Rect AppsMenuActivity::samCellRect(const int index) const {
   const MainTabLayout layout = mainTabLayout();
   const int top = layout.statusBar.height > 0 ? layout.statusBar.y : layout.content.y;
-  const int gridY = top + kSamTitleH;
+  const int gridTop = top + kSamTitleH;
   constexpr int kSamCols = 2;  // two card columns: two apps per row, up to six rows
   const int rows = std::max(1, (getVisibleAppCount() + kSamCols - 1) / kSamCols);
   const int cellW = (layout.content.width - kSamPad * 2) / kSamCols;
-  const int availH = layout.content.y + layout.content.height - gridY - kSamNoticeGap - kSamNoticeH;
-  // Taller cells, evenly distributed (v2.1): every row gets the same
-  // height, remainder pixels go one each to the first rows so the
-  // grid fills the band exactly with no uneven leftover at the end.
-  // Few visible rows stop at kSamMaxCellH instead of filling the band.
+  // Bottom whitespace matches the top: the band between the content top
+  // (under the status bar) and the first row is mirrored below the last
+  // row. The old notice band reserved under the grid is gone, so the
+  // cards take the full band at the current 8px row gap / 12px gutter.
+  const int margin = std::max(0, gridTop - layout.content.y);
+  const int availH = std::max(rows, layout.content.height - margin * 2);
+  // Taller cells, evenly distributed: every row gets the same height,
+  // remainder pixels go one each to the first rows so the grid fills the
+  // band exactly. Few visible rows stop at kSamMaxCellH and the shorter
+  // grid centres in the band, keeping top/bottom whitespace equal.
   const int totalCellH = std::min(rows * kSamMaxCellH, std::max(rows, availH - kSamGap * (rows - 1)));
   const int baseH = totalCellH / rows;
   const int extra = totalCellH % rows;
+  const int gridH = totalCellH + kSamGap * (rows - 1);
+  const int gridY = gridTop + std::max(0, (availH - gridH) / 2);
   const int row = index / kSamCols;
   const int cellH = baseH + (row < extra ? 1 : 0);
   const int y = gridY + row * (baseH + kSamGap) + std::min(row, extra);
   return Rect{layout.content.x + kSamPad + (index % kSamCols) * cellW, y, cellW, cellH};
 }
 
-Rect AppsMenuActivity::samNoticeRect() const {
-  const MainTabLayout layout = mainTabLayout();
-  const int visibleCount = getVisibleAppCount();
-  if (visibleCount == 0) {
-    // Keep the (cleared) notice band off the centered empty-state text.
-    return Rect{layout.content.x + kSamPad, layout.content.y + layout.content.height - kSamNoticeH,
-                layout.content.width - kSamPad * 2, kSamNoticeH};
-  }
-  const Rect last = samCellRect(visibleCount - 1);
-  return Rect{layout.content.x + kSamPad, last.y + last.height + kSamNoticeGap, layout.content.width - kSamPad * 2,
-              kSamNoticeH};
-}
-
 void AppsMenuActivity::drawSamCell(const int index, const bool focused) const {
   // Rounded-rectangle cards in two columns, same style as the settings
-  // grid (SamPageUi::card: radius 12, white fill, black outline 2px,
-  // 3px when focused; v2.5 replaced the slanted trapezoid cells).
+  // boxes (radius 12, white fill, black outline 2px, 3px when focused).
   // samCellRect stays the touch/focus geometry; the card only insets the
   // inner edge so the two columns keep a 12px gutter while the outer
-  // edges stay flush with the title. Icon left, label right in both
-  // columns (the trapezoid layout mirrored the right column).
+  // edges stay flush with the title. Icon left, enlarged with the taller
+  // card; label right, vertically centred (apps-mockup-v2.png).
   const int appIndex = getAppIndexForVisibleIndex(index);
   if (appIndex < 0) return;
   const Rect cell = samCellRect(index);
@@ -712,36 +723,16 @@ void AppsMenuActivity::drawSamCell(const int index, const bool focused) const {
   renderer.fillRect(cell.x, cell.y, cell.width, cell.height, false);  // clear focus-outline residue
   renderer.fillRoundedRect(card.x, card.y, card.width, card.height, 12, Color::White);
   renderer.drawRoundedRect(card.x, card.y, card.width, card.height, focused ? 3 : 2, 12, true);
-  const int iconX = card.x + 12;
-  const int iconY = card.y + std::max(2, (card.height - kSamIconSize) / 2);
-  drawSamAppIcon(renderer, kAppEntries[appIndex].id, iconX, iconY, true);
-  const int labelX = iconX + kSamIconSize + 10;
+  const int iconSize = std::clamp(card.height - 24, 64, 84);
+  const int iconX = card.x + 10;
+  const int iconY = card.y + std::max(2, (card.height - iconSize) / 2);
+  drawSamAppIcon(renderer, kAppEntries[appIndex].id, iconX, iconY, iconSize, true);
+  const int labelX = iconX + iconSize + 8;
   const char* label = I18N.get(kAppEntries[appIndex].titleId);
   const std::string shown =
-      renderer.truncatedText(UI_12_FONT_ID, label, card.x + card.width - labelX - 10, EpdFontFamily::BOLD);
+      renderer.truncatedText(UI_12_FONT_ID, label, card.x + card.width - labelX - 8, EpdFontFamily::BOLD);
   const int labelY = card.y + (card.height - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
   renderer.drawText(UI_12_FONT_ID, labelX, labelY, shown.c_str(), true, EpdFontFamily::BOLD);
-}
-
-void AppsMenuActivity::drawSamNotice() const {
-  const Rect r = samNoticeRect();
-  if (!samNoticeShown) {
-    renderer.fillRect(r.x, r.y, r.width, r.height, false);
-    return;
-  }
-  renderer.fillRoundedRect(r.x, r.y, r.width, r.height, 12, Color::Black);
-  const std::string shown = renderer.truncatedText(UI_10_FONT_ID, samNotice, r.width - 16, EpdFontFamily::BOLD);
-  const int tw = renderer.getTextWidth(UI_10_FONT_ID, shown.c_str(), EpdFontFamily::BOLD);
-  renderer.drawText(UI_10_FONT_ID, r.x + (r.width - tw) / 2,
-                    r.y + (r.height - renderer.getLineHeight(UI_10_FONT_ID)) / 2, shown.c_str(), false,
-                    EpdFontFamily::BOLD);
-}
-
-void AppsMenuActivity::samShowNotice(const char* text) {
-  snprintf(samNotice, sizeof(samNotice), "%s", text);
-  samNoticeUntil = millis() + 2500;
-  samNoticeShown = true;
-  requestUpdate();
 }
 
 void AppsMenuActivity::render(RenderLock&&) {
@@ -751,7 +742,6 @@ void AppsMenuActivity::render(RenderLock&&) {
   if (!samFullRender && samRenderedSelected >= 0 && selected >= 0) {
     if (samRenderedSelected != selected) drawSamCell(samRenderedSelected, false);
     if (samRenderedSelected != selected || samRenderedShowFocus != showFocus) drawSamCell(selected, showFocus);
-    drawSamNotice();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
   } else {
     renderer.clearScreen();
@@ -771,12 +761,11 @@ void AppsMenuActivity::render(RenderLock&&) {
                          UI_10_FONT_ID);
     if (visibleCount == 0) {
       const Rect empty{layout.content.x + kSamPad, top + kSamTitleH, layout.content.width - kSamPad * 2,
-                       layout.content.y + layout.content.height - (top + kSamTitleH) - kSamNoticeH};
+                       layout.content.y + layout.content.height - (top + kSamTitleH)};
       UITheme::drawCenteredWrappedText(renderer, empty, UI_12_FONT_ID, tr(STR_NO_APPS_ENABLED), 2);
     } else {
       for (int i = 0; i < visibleCount; ++i) drawSamCell(i, showFocus && i == selected);
     }
-    drawSamNotice();
     renderer.displayBuffer(HalDisplay::FAST_REFRESH);
     samFullRender = false;
   }

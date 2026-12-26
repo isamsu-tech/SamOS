@@ -426,6 +426,8 @@ void HalGPIO::prepareForDeepSleep() {
 }
 
 bool HalGPIO::restoreTouchAfterDisplayReset() { return inputMgr.reinitializeTouchAfterSharedReset(); }
+bool HalGPIO::sleepTouchForStandby() { return inputMgr.sleepTouchForStandby(); }
+bool HalGPIO::wakeTouchFromStandby() { return inputMgr.wakeTouchFromStandby(); }
 
 void HalGPIO::setSharedConfirmPowerShortPressEmitsPower(const bool enabled) {
   InputManager::setSharedConfirmPowerShortPressEmitsPower(enabled);

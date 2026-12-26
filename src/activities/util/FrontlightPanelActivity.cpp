@@ -28,7 +28,9 @@
 #include "activities/ActivityManager.h"
 #include "activities/RenderLock.h"
 #include "activities/apps/standby/StandbyActivity.h"
+#include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/BluetoothSettingsActivity.h"
+#include "activities/util/ConfirmationActivity.h"
 #include "components/SamPageUi.h"
 #include "components/icons/samPageIcons.h"
 #include "util/ScreenshotUtil.h"
@@ -486,12 +488,21 @@ constexpr int kRefreshPages[] = {1, 5, 10, 15, 30, 0};
 }  // namespace
 
 void FrontlightPanelActivity::runSamTile(const Tile tile) {
+  // v3.9: every tile retracts the panel once its action is done (the user
+  // had to dismiss it by hand after each tap). Tiles that open a sub-page
+  // (Standby, WiFi picker, Bluetooth pairing) close on return instead of
+  // landing back on the panel; Transfer replaces the panel outright and
+  // Reboot restarts, so those never showed it again either. The one
+  // deliberate exception is the page-turner tile while a connect is in
+  // flight or has just failed: it stays so the tile can show
+  // connecting/failed, and closes the moment the remote connects.
   switch (tile) {
     case Tile::Night:
       SETTINGS.screenInverted = SETTINGS.screenInverted ? 0 : 1;
       SETTINGS.saveToFile();
-      cleanRefreshPending = true;
-      requestUpdate();
+      // Inversion rewrites every pixel; onExit() already promotes the
+      // repaint underneath to HALF, which re-drives the flipped frame.
+      close();
       break;
     case Tile::Refresh:
       renderer.promoteNextRefresh(HalDisplay::FULL_REFRESH);
@@ -513,24 +524,81 @@ void FrontlightPanelActivity::runSamTile(const Tile tile) {
       ScreenshotUtil::requestDeferredScreenshot();
       close();
       break;
+    case Tile::Wifi:
+      // WiFi switch (v3.8), mirroring the Home Wi-Fi tile: on -> off here
+      // (and hand the radio back to the BLE page turner if it is enabled);
+      // off -> the scan screen with auto-connect on top of the panel. The
+      // picker completes by itself once connected (or cancelled), and
+      // v3.9 closes the panel on return either way, so joining a network
+      // lands straight back on the screen underneath.
+      if (WiFi.getMode() != WIFI_MODE_NULL) {
+        WiFi.disconnect(true);
+        WiFi.mode(WIFI_OFF);
+        if (SETTINGS.bluetoothEnabled) {
+          RenderLock lock;
+          bleinput::ensureStarted(renderer, bleinput::StartContext::Explicit);
+        }
+        close();
+      } else {
+        startActivityForResultWith<WifiSelectionActivity>([this](const ActivityResult&) { close(); },
+                                                          /*autoConnect=*/true);
+      }
+      break;
+    case Tile::Bluetooth:
+      // Bluetooth (page turner) switch (v3.8), mirroring the Bluetooth
+      // settings toggle: the setting persists, on starts the BLE host
+      // (main.cpp keeps it down while Wi-Fi is up), off stops it outright.
+      SETTINGS.bluetoothEnabled = SETTINGS.bluetoothEnabled ? 0 : 1;
+      SETTINGS.saveToFile();
+      if (SETTINGS.bluetoothEnabled) {
+        RenderLock lock;
+        bleinput::ensureStarted(renderer, bleinput::StartContext::Explicit);
+      } else {
+        bleConnectPending = false;
+        bleConnectFailed = false;
+        bleinput::stop();
+      }
+      close();
+      break;
     case Tile::Orientation:
       SETTINGS.orientation = static_cast<uint8_t>((SETTINGS.orientation + 1) % 4);
       SETTINGS.saveToFile();
-      requestUpdate();
+      close();
       break;
     case Tile::Clean:
       cycleCleanRefresh();
+      close();
+      break;
+    case Tile::AutoPage:
+      samAutoPageTurnRequested() = true;
+      close();
       break;
     case Tile::PageTurner:
       connectPageTurner();
       break;
     case Tile::Reboot:
-      // Quick reboot (v3.4): one tap returns memory to the just-booted
-      // state. Reading progress is saved on every page turn and settings
-      // on every change, so a plain software reset loses neither; the
-      // splash shows again exactly like a normal power-on.
-      persistLightSettings();
-      esp_restart();
+      // Quick reboot (v3.4, confirm added v3.25): tap shows a
+      // confirmation first; only 確認 restarts, 取消/Back returns
+      // to the panel. Reading progress is saved on every page turn
+      // and settings on every change, so a plain software reset
+      // loses neither; the splash shows again like a power-on.
+      startActivityForResultWith<ConfirmationActivity>(
+          [this](const ActivityResult& result) {
+            if (!result.isCancelled) {
+              persistLightSettings();
+              esp_restart();
+            }
+            requestUpdate();
+          },
+          "重開機？", "閱讀進度與設定已保存", ConfirmationActivity::BodyPlacement::Page, false);
+      break;
+    case Tile::Shutdown:
+      startActivityForResultWith<ConfirmationActivity>(
+          [this](const ActivityResult& result) {
+            if (!result.isCancelled) activityManager.requestPowerOff();
+            requestUpdate();
+          },
+          "關機？", "閱讀進度與設定已保存", ConfirmationActivity::BodyPlacement::Page, false);
       break;
   }
 }
@@ -579,13 +647,8 @@ void FrontlightPanelActivity::connectPageTurner() {
   if (BleHid.pairedCount() == 0) {
     // Nothing paired yet: first pairing needs the scan list, so reuse the
     // existing Bluetooth settings screen on top of the panel (like Standby);
-    // coming back connected closes the panel too, back to the book.
-    startActivityForResultWith<BluetoothSettingsActivity>([this](const ActivityResult&) {
-      if (BleHid.isConnected())
-        close();
-      else
-        requestUpdate();
-    });
+    // v3.9 closes the panel on return either way, back to the book.
+    startActivityForResultWith<BluetoothSettingsActivity>([this](const ActivityResult&) { close(); });
     return;
   }
   // Bonded remote: reconnect now instead of waiting out the auto-reconnect
@@ -634,7 +697,8 @@ void FrontlightPanelActivity::cycleCleanRefresh() {
   const int count = static_cast<int>(std::size(kRefreshPages));
   SETTINGS.refreshFrequency = static_cast<uint8_t>((std::min<int>(SETTINGS.refreshFrequency, count - 1) + 1) % count);
   SETTINGS.saveToFile();
-  requestUpdate();
+  // No requestUpdate: the tile closes the panel right after cycling (v3.9),
+  // so the new interval shows on the next pull-down instead.
 }
 
 // Mirrors buildSamPanel() band by band so the sheet is sized before it is drawn.
@@ -763,15 +827,19 @@ void FrontlightPanelActivity::buildSamPanel(UiScreen& screen) {
   const bool night = SETTINGS.screenInverted != 0;
   const RoundAction common[] = {
       {Tile::Night, &icon_sam_night_40, tr(STR_NIGHT_MODE), night},
-      {Tile::Refresh, &icon_sam_refresh_40, tr(STR_FORCE_REFRESH), false},
-      {Tile::Standby, &icon_sam_standby_40, tr(STR_SAM_STANDBY_NOW), false},
+      {Tile::Refresh, &icon_sam_refresh_40, "刷新", false},  // v3.30 rename
       {Tile::Transfer, &icon_sam_transfer_40, tr(STR_FILE_TRANSFER), false},
+      {Tile::Standby, &icon_sam_standby_40, tr(STR_SAM_STANDBY_NOW), false},
   };
   roundActionRow(screen, common, static_cast<int>(std::size(common)));
   screen.spacer(theme.spaceLg);
+  // Screenshot, then the WiFi / Bluetooth switches, then quick reboot last
+  // (v3.8): a filled disc means the radio is on.
   const RoundAction capture[] = {
       {Tile::Screenshot, &icon_sam_images_40, tr(STR_SCREENSHOT_BUTTON), false},
-      {Tile::Reboot, &icon_sam_power_40, tr(STR_SAM_QUICK_REBOOT), false},
+      {Tile::Wifi, &icon_sam_network_40, tr(STR_SAM_WIFI), WiFi.getMode() != WIFI_MODE_NULL},
+      {Tile::Reboot, &icon_sam_power_40, "重開機", false},
+      {Tile::Shutdown, &icon_sam_power_40, "關機", false},
   };
   roundActionRow(screen, capture, static_cast<int>(std::size(capture)));
 
@@ -805,6 +873,7 @@ void FrontlightPanelActivity::buildSamPanel(UiScreen& screen) {
        I18N.get(kOrientNames[orientation]), false},
       {Tile::Clean, &icon_sam_clean_40, refreshText, false},
       {Tile::PageTurner, &icon_sam_bluetooth_40, bleLabel, bleState == BleTileState::Connected},
+      {Tile::AutoPage, &icon_sam_refresh_40, "自動翻頁", false},
   };
   roundActionRow(screen, reading, static_cast<int>(std::size(reading)));
 }

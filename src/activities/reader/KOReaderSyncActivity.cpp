@@ -417,7 +417,9 @@ void KOReaderSyncActivity::onEnter() {
 
   // Past this point every path uses WiFi.
   NetworkStartup::prepare(renderer);
-  wifiActivated = true;
+  // Only tear down WiFi this activity brought up (v3.19): a link that
+  // was already up stays up for the next need-network entry.
+  wifiActivated = WiFi.status() != WL_CONNECTED;
 
   // Check if already connected (e.g. from settings page auth)
   if (WiFi.status() == WL_CONNECTED) {

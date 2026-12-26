@@ -515,8 +515,7 @@ void SamStorageActivity::buildScreen(UiScreen& screen) {
   }
 
   // Transfer options: USB drive (computer manages the card) and network
-  // transfer, which joins the configured Wi-Fi network (Join Network mode)
-  // instead of asking for a hotspot.
+  // transfer, which offers Join Network or Create Hotspot only.
   const StrId transferLabels[] = {StrId::STR_USB_DRIVE, StrId::STR_SAM_NETWORK_TRANSFER};
   // No subtitles here (v2.1): both cells show just their name
   // ("USB 磁碟" / "網路傳輸"); descriptive text truncated in the
@@ -545,9 +544,8 @@ void SamStorageActivity::activateIndex(int index) {
     return;
   }
   if (index == kNetworkTransferAction) {
-    // Join Network: transfer over the Wi-Fi network from Wi-Fi settings,
-    // skipping the hotspot/mode selection.
-    activityManager.goToJoinNetwork();
+    // Network transfer: Join Network or Create Hotspot only (no Calibre/USB).
+    activityManager.goToFileTransfer(/*wifiOrHotspotOnly=*/true);
     return;
   }
   if (index == 1) {

@@ -176,7 +176,17 @@ typedef struct {
     uint8_t exact;      /* 音節成分完全吻合 / exact syllable components */
     uint8_t tone_exact; /* 聲調完全吻合 / exact tones */
     uint8_t whole;      /* 詞條長度 == 消耗音節數 / entry fully consumed */
+    uint8_t renderable; /* UI 字體畫得出來（非方塊）/ drawable, not a box */
 } match_t;
+
+/* UI-registered renderability check (see ZhuyinIme.h); NULL = no check. */
+static zhuyin_renderable_fn s_renderable_fn;
+static void *s_renderable_ctx;
+
+void zhuyin_set_renderable_check(zhuyin_renderable_fn fn, void *ctx) {
+    s_renderable_fn = fn;
+    s_renderable_ctx = fn ? ctx : NULL;
+}
 
 typedef struct {
     match_t *items;
@@ -240,6 +250,10 @@ static void consider_entry(matches_t *matches, const syllable_t *query, size_t q
             .exact = exact ? 1 : 0,
             .tone_exact = tone_exact ? 1 : 0,
             .whole = entry_count == k ? 1 : 0,
+            .renderable = (!s_renderable_fn ||
+                           s_renderable_fn(s_renderable_ctx, text, text_len))
+                              ? 1
+                              : 0,
         };
         matches_add(matches, &match);
         /* 同一詞條只取最長消耗，避免短消耗重複佔位 */
@@ -249,6 +263,11 @@ static void consider_entry(matches_t *matches, const syllable_t *query, size_t q
 
 static int match_compare(const void *a, const void *b) {
     const match_t *x = a, *y = b;
+    /* 方塊字排到最後：畫不出來的候選不佔前排，可讀候選（含詞組補全）
+     * 全部排完才輪到它；組內仍照下面的消耗/詞頻排序。
+     * Box-rendering candidates go last, behind every readable one. */
+    if (x->renderable != y->renderable)
+        return (int)y->renderable - (int)x->renderable;
     if (x->consume_syllables != y->consume_syllables)
         return (int)y->consume_syllables - (int)x->consume_syllables;
     if (x->whole != y->whole) return (int)y->whole - (int)x->whole;
@@ -351,9 +370,13 @@ bool zhuyin_load_dictionary_buffer(char *buffer, size_t size) {
     /* 先數行數配置詞條陣列（單字行可展開多詞條，預留 4 倍上限） */
     size_t lines = 1;
     for (size_t i = 0; i < size; ++i) if (buffer[i] == '\n') ++lines;
-    size_t cap = lines * 4;
+    /* v3.30: lines*4 reserved ~10 MB for the 56k-line TSV (48 B/entry),
+       PSRAM alloc always failed -> lexicon never loaded. TSV is one
+       entry per line; small headroom covers single-char expansion. */
+    size_t cap = lines + 4096;
     if (cap > DICT_MAX_ENTRIES) cap = DICT_MAX_ENTRIES;
     dict_entry_t *entries = dict_alloc(cap * sizeof(*entries));
+    while (!entries && cap > 4096) { cap /= 2; entries = dict_alloc(cap * sizeof(*entries)); }
     if (!entries) { free(buffer); return false; }
     size_t count = 0;
 

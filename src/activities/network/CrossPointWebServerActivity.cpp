@@ -32,8 +32,8 @@
 
 namespace {
 // AP Mode configuration
-constexpr const char* AP_SSID = "CrossPoint-Reader";
-constexpr const char* AP_PASSWORD = nullptr;  // Open network for ease of use
+constexpr const char* AP_SSID = "SamOS-Reader";
+constexpr const char* AP_PASSWORD = "samos1234";  // Open network for ease of use
 constexpr const char* AP_HOSTNAME = "crosspoint";
 constexpr uint8_t AP_CHANNEL = 1;
 constexpr uint8_t AP_MAX_CONNECTIONS = 4;
@@ -89,6 +89,11 @@ void CrossPointWebServerActivity::onEnter() {
     LOG_DBG("WEBACT", "Free heap after SD font cache release: %d bytes", ESP.getFreeHeap());
   }
 
+  // Record the pre-existing link before the mode picker (v3.42): backing
+  // straight out must not disconnect it, and hotspot exit restores it.
+  wifiWasConnected = NetworkStartup::isConnected();
+  priorWifiSsid = wifiWasConnected ? WiFi.SSID().c_str() : "";
+
   // Reset state
   state = WebServerActivityState::MODE_SELECTION;
   networkMode = NetworkMode::JOIN_NETWORK;
@@ -114,7 +119,7 @@ void CrossPointWebServerActivity::onEnter() {
     } else {
       onNetworkModeSelected(std::get<NetworkModeResult>(result.data).mode);
     }
-  });
+  }, wifiOrHotspotOnly);
 }
 
 void CrossPointWebServerActivity::onExit() {
@@ -140,12 +145,26 @@ void CrossPointWebServerActivity::onExit() {
   if (WiFi.getMode() != WIFI_MODE_NULL) {
     if (isApMode) {
       WiFi.softAPdisconnect(true);
+      delay(30);
+      // Hotspot replaced the prior station link (v3.42): restore it in the
+      // background and skip silentRestart(), whose touch path would turn
+      // WiFi off while the re-join is still associating.
+      if (wifiWasConnected && NetworkStartup::reconnectSsidInBackground(renderer, priorWifiSsid)) {
+        LOG_DBG("WEBACT", "Restoring prior WiFi %s after hotspot", priorWifiSsid.c_str());
+        return;
+      }
+      NetworkStartup::logMemory("web exit before restart");
+      silentRestart();
+    } else if (wifiWasConnected) {
+      // Pre-existing link (including backing straight out of the mode
+      // picker, v3.42): leave it up, no disconnect, no restart.
+      LOG_DBG("WEBACT", "Keeping pre-existing WiFi link up on exit");
     } else {
       WiFi.disconnect(false);
+      delay(30);
+      NetworkStartup::logMemory("web exit before restart");
+      silentRestart();
     }
-    delay(30);
-    NetworkStartup::logMemory("web exit before restart");
-    silentRestart();
   }
 
   LOG_DBG("WEBACT", "Free heap at onExit end: %d bytes", ESP.getFreeHeap());
@@ -193,12 +212,20 @@ void CrossPointWebServerActivity::onNetworkModeSelected(const NetworkMode mode) 
         } else {
           onNetworkModeSelected(std::get<NetworkModeResult>(result.data).mode);
         }
-      });
+      }, wifiOrHotspotOnly);
     });
     return;
   }
 
   if (mode == NetworkMode::JOIN_NETWORK) {
+    // Already connected (v3.19): use the live link, no re-join.
+    if (WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0)) {
+      wifiWasConnected = true;
+      connectedIP = WiFi.localIP().toString().c_str();
+      connectedSSID = WiFi.SSID().c_str();
+      onWifiSelectionComplete(true);
+      return;
+    }
     // STA mode - launch WiFi selection
     state = WebServerActivityState::WIFI_SELECTION;
     LOG_DBG("WEBACT", "Launching WifiSelectionActivity...");
@@ -242,7 +269,7 @@ void CrossPointWebServerActivity::onWifiSelectionComplete(const bool connected) 
       } else {
         onNetworkModeSelected(std::get<NetworkModeResult>(result.data).mode);
       }
-    });
+    }, wifiOrHotspotOnly);
   }
 }
 
@@ -591,13 +618,16 @@ void CrossPointWebServerActivity::renderServerRunning() const {
 
       // Show QR code for Wifi
       // follows spec at https://github.com/zxing/zxing/wiki/Barcode-Contents#wi-fi-network-config-android-ios-11
-      const std::string wifiConfig = std::string("WIFI:T:nopass;S:") + connectedSSID + ";;";
+      const std::string wifiConfig = std::string("WIFI:T:WPA;S:") + AP_SSID + ";P:" + AP_PASSWORD + ";;";
       const Rect qrBoundsWifi(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
       QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
 
-      // Show network name
+      // Show network name and WPA password beside the Wi-Fi QR code.
       renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
                         startY + 80, connectedSSID.c_str());
+      const std::string passwordText = std::string(tr(STR_PASSWORD)) + ": " + AP_PASSWORD;
+      renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
+                        startY + 80 + height10 + metrics.verticalSpacing, passwordText.c_str());
 
       startY += QR_CODE_HEIGHT + 2 * metrics.verticalSpacing;
 
@@ -606,18 +636,17 @@ void CrossPointWebServerActivity::renderServerRunning() const {
                         EpdFontFamily::BOLD);
       startY += height10 + metrics.verticalSpacing * 2;
 
-      std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local/";
-      std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + "/";
+      std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local/";
+      std::string ipUrl = "http://" + connectedIP + "/";
 
-      // Show QR code for URL
+      // Show QR code for URL (IP: Android may not resolve .local, v3.42)
       const Rect qrBoundsUrl(metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-      QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
+      QrUtils::drawQrCode(renderer, qrBoundsUrl, ipUrl);
 
-      // Show IP address as fallback
       renderer.drawText(UI_10_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
-                        startY + 80, hostnameUrl.c_str());
+                        startY + 80, ipUrl.c_str());
       renderer.drawText(SMALL_FONT_ID, metrics.contentSidePadding + QR_CODE_WIDTH + metrics.verticalSpacing,
-                        startY + 100, ipUrl.c_str());
+                        startY + 100, hostnameUrl.c_str());
     } else {
       startY += metrics.verticalSpacing * 2;
 
@@ -678,15 +707,18 @@ void CrossPointWebServerActivity::renderServerRunning() const {
 
     // Show QR code for Wifi
     // follows spec at https://github.com/zxing/zxing/wiki/Barcode-Contents#wi-fi-network-config-android-ios-11
-    const std::string wifiConfig = std::string("WIFI:T:nopass;S:") + connectedSSID + ";;";
+    const std::string wifiConfig = std::string("WIFI:T:WPA;S:") + AP_SSID + ";P:" + AP_PASSWORD + ";;";
     const Rect qrBoundsWifi(body.x + metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
     QrUtils::drawQrCode(renderer, qrBoundsWifi, wifiConfig);
 
-    // Show network name
+    // Show network name and WPA password beside the Wi-Fi QR code.
     const int sideTextX = body.x + metrics.contentSidePadding + QR_CODE_WIDTH + sectionGap;
     const int sideTextWidth = std::max(1, body.x + body.width - metrics.contentSidePadding - sideTextX);
     const std::string shownSsid = renderer.truncatedText(UI_10_FONT_ID, connectedSSID.c_str(), sideTextWidth);
     renderer.drawText(UI_10_FONT_ID, sideTextX, startY + 80, shownSsid.c_str());
+    const std::string passwordText = std::string(tr(STR_PASSWORD)) + ": " + AP_PASSWORD;
+    const std::string shownPassword = renderer.truncatedText(UI_10_FONT_ID, passwordText.c_str(), sideTextWidth);
+    renderer.drawText(UI_10_FONT_ID, sideTextX, startY + 80 + height10 + relatedGap, shownPassword.c_str());
 
     startY += QR_CODE_HEIGHT + sectionGap;
 
@@ -695,18 +727,17 @@ void CrossPointWebServerActivity::renderServerRunning() const {
                       EpdFontFamily::BOLD);
     startY += height10 + sectionGap;
 
-    std::string hostnameUrl = std::string("http://") + AP_HOSTNAME + ".local" + urlSuffix;
-    std::string ipUrl = tr(STR_OR_HTTP_PREFIX) + connectedIP + urlSuffix;
+    std::string hostnameUrl = std::string(tr(STR_OR_HTTP_PREFIX)) + AP_HOSTNAME + ".local" + urlSuffix;
+    std::string ipUrl = "http://" + connectedIP + urlSuffix;
 
-    // Show QR code for URL
+    // Show QR code for URL (IP: Android may not resolve .local, v3.42)
     const Rect qrBoundsUrl(body.x + metrics.contentSidePadding, startY, QR_CODE_WIDTH, QR_CODE_HEIGHT);
-    QrUtils::drawQrCode(renderer, qrBoundsUrl, hostnameUrl);
+    QrUtils::drawQrCode(renderer, qrBoundsUrl, ipUrl);
 
-    // Show IP address as fallback
-    const std::string shownHost = renderer.truncatedText(UI_10_FONT_ID, hostnameUrl.c_str(), sideTextWidth);
-    const std::string shownIp = renderer.truncatedText(SMALL_FONT_ID, ipUrl.c_str(), sideTextWidth);
-    renderer.drawText(UI_10_FONT_ID, sideTextX, startY + 80, shownHost.c_str());
-    renderer.drawText(SMALL_FONT_ID, sideTextX, startY + 80 + height10 + relatedGap, shownIp.c_str());
+    const std::string shownIp = renderer.truncatedText(UI_10_FONT_ID, ipUrl.c_str(), sideTextWidth);
+    const std::string shownHost = renderer.truncatedText(SMALL_FONT_ID, hostnameUrl.c_str(), sideTextWidth);
+    renderer.drawText(UI_10_FONT_ID, sideTextX, startY + 80, shownIp.c_str());
+    renderer.drawText(SMALL_FONT_ID, sideTextX, startY + 80 + height10 + relatedGap, shownHost.c_str());
   } else {
     // STA mode display (original behavior)
     // std::string ipInfo = "IP Address: " + connectedIP;

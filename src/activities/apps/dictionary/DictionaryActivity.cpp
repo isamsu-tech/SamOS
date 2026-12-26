@@ -129,6 +129,58 @@ void DictionaryActivity::doLookup(const std::string& word) {
   query = word;
   hasResult = sam::SamDict::lookup(word, result);
   lookupFailed = !hasResult;
+  if (!sam::SamDict::isEnglishWord(word) && (!hasResult || !result.english)) {
+    // Chinese -> English: reverse-match against ECDICT's Chinese
+    // glosses. Try the raw query first when it differs from the MOE
+    // headword (the prefix fallback may have trimmed it to a shorter
+    // word), then the headword itself; with no MOE entry at all, the
+    // query and its Traditional form (ECDICT glosses are Traditional)
+    // still get a chance instead of a bare not-found. The English
+    // section goes FIRST in the definition: appended after a long
+    // MOE definition it sat below the fold, which read as "Chinese
+    // only" -- and a no-match / missing-pack line is shown explicitly
+    // for the same reason (v3.50 failures were silent). Riding in the
+    // definition keeps the result page, vocabulary entry and home
+    // review card carrying the equivalents with no format change.
+    std::vector<std::string> candidates;
+    if (!hasResult || result.head != word) candidates.push_back(word);
+    if (hasResult && !result.head.empty()) candidates.push_back(result.head);
+    if (!hasResult) {
+      const std::string traditional = sam::convertForDisplay(word, 1);
+      if (traditional != word) candidates.push_back(traditional);
+    }
+    std::vector<sam::DictEntry> matches;
+    sam::SamDict::ReverseStatus status = sam::SamDict::ReverseStatus::NoMatch;
+    for (const auto& candidate : candidates) {
+      if (sam::SamDict::lookupEnglishForChinese(candidate, matches, 6, &status) > 0) break;
+      if (status == sam::SamDict::ReverseStatus::PackMissing ||
+          status == sam::SamDict::ReverseStatus::PackUnreadable) {
+        break;  // rescanning cannot fix a missing/unreadable pack
+      }
+    }
+    std::string section = tr(STR_SAM_DICT_ENGLISH_MATCH);
+    if (!matches.empty()) {
+      for (const auto& match : matches) {
+        section += "\n" + match.head;
+        if (!match.reading.empty()) section += " " + match.reading;
+        if (!match.pos.empty()) section += "  " + match.pos;
+      }
+    } else {
+      section += "\n";
+      section += status == sam::SamDict::ReverseStatus::NoMatch ? tr(STR_SAM_DICT_NOT_FOUND)
+                                                                 : tr(STR_SAM_DICT_NO_DATA);
+    }
+    if (hasResult) {
+      result.definition = section + "\n\n" + result.definition;
+    } else if (!matches.empty()) {
+      result = sam::DictEntry{};
+      result.head = word;
+      result.definition = section;
+      result.reverseOnly = true;
+      hasResult = true;
+      lookupFailed = false;
+    }
+  }
   resultHasPron = hasResult && result.english && sam::SamPron::has(result.head);
   resultScroll = 0;
   wrapResult();
@@ -656,8 +708,9 @@ void DictionaryActivity::renderResult() {
     drawEntryHeader(result.head, readingLine);
     drawDefinition(resultLines, resultScroll);
     const char* source = result.fromBuiltin ? tr(STR_SAM_DICT_NO_DATA)
-                         : result.english   ? tr(STR_SAM_DICT_SOURCE_ECDICT)
-                                            : tr(STR_SAM_DICT_SOURCE_MOE);
+                         : (result.english || result.reverseOnly)
+                             ? tr(STR_SAM_DICT_SOURCE_ECDICT)
+                             : tr(STR_SAM_DICT_SOURCE_MOE);
     const char* pronNote = (result.english && !resultHasPron)
                                ? (pronPack ? tr(STR_SAM_DICT_NO_PRON_WORD) : tr(STR_SAM_DICT_NO_PRON_PACK))
                                : nullptr;

@@ -295,17 +295,24 @@ int main() {
         self.assertIn('SamPageUi::card(target, rect, focus && selected == i)', source)
         self.assertIn('SamPageUi::pageIcon(', source)
 
-    def test_font_tile_releases_parent_lists_and_system_keeps_controls(self):
+    def test_settings_page_has_no_font_entry_and_system_keeps_controls(self):
+        # v3.11: one scrolling page with five headings; no 字型管理 entry
+        # (the font library stays on the Storage page), flat row indices.
         source = (ROOT / 'src/activities/settings/SettingsActivity.cpp').read_text()
         reorg = method(source, 'void SettingsActivity::reorganizeSamSettings(')
         self.assertIn('moveMatching(controlsSettings, systemSettings', reorg)
-        self.assertIn('moveMatching(readerSettings, fontSettings', reorg)
+        self.assertIn('removeMatching(readerSettings', reorg)
+        self.assertIn('SettingAction::DownloadFonts', reorg)
+        self.assertNotIn('fontSettings', source)
+        self.assertNotIn('categoryRoot_', source)
+        header = (ROOT / 'src/activities/settings/SettingsActivity.h').read_text()
+        self.assertIn('categoryCount = 5', header)
+        self.assertNotIn('STR_SAM_CAT_FONTS', header)
         activate = method(source, 'void SettingsActivity::activateIndex(')
-        font = activate[activate.index('if (index == 3)'):activate.index('openSamCategory(index)')]
-        self.assertLess(font.index('releaseListsForMemoryHungryChild()'), font.index('startActivityForResultWith'))
-        self.assertIn('FontLibraryActivity', font)
-        release = method(source, 'void SettingsActivity::releaseListsForMemoryHungryChild(')
-        self.assertIn('swap(fontSettings)', release)
+        self.assertIn('samLocateFlat(index, category, settingIndex)', activate)
+        draw = method(source, 'void SettingsActivity::drawSamSettings(')
+        self.assertIn('SamProfile::drawCard', draw)
+        self.assertIn('ACTION_ROW, static_cast<int16_t>(flat)', draw)
 
 
 if __name__ == '__main__':

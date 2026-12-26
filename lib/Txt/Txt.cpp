@@ -186,61 +186,25 @@ std::string Txt::findCoverImage() const {
 std::string Txt::getCoverBmpPath() const { return cachePath + "/cover.bmp"; }
 
 bool Txt::generateCoverBmp() const {
-  // Already generated, return true
-  if (Storage.exists(getCoverBmpPath().c_str())) {
-    return true;
+  // An empty cached file is a stale failure marker, not a cover: remove it
+  // and retry so a companion image added later is picked up.
+  HalFile cached;
+  if (Storage.openFileForRead("TXT", getCoverBmpPath(), cached)) {
+    if (cached.fileSize64() > 0) return true;
+    cached.close();
+    Storage.remove(getCoverBmpPath().c_str());
   }
 
-  std::string coverImagePath = findCoverImage();
+  // Same-name companion image first, then cover.* beside the book;
+  // convertCoverImageToBmp handles BMP/JPG/PNG alike.
+  const std::string coverImagePath = findCompanionCoverImage(filepath);
   if (coverImagePath.empty()) {
     LOG_DBG("TXT", "No cover");
     return false;
   }
 
-  // Setup cache directory
   setupCacheDir();
-
-  if (FsHelpers::hasBmpExtension(coverImagePath)) {
-    // Copy BMP file to cache
-    LOG_DBG("TXT", "Copy BMP cover");
-    HalFile src, dst;
-    if (!Storage.openFileForRead("TXT", coverImagePath, src)) {
-      return false;
-    }
-    if (!Storage.openFileForWrite("TXT", getCoverBmpPath(), dst)) {
-      return false;
-    }
-    uint8_t buffer[1024];
-    while (src.available()) {
-      size_t bytesRead = src.read(buffer, sizeof(buffer));
-      dst.write(buffer, bytesRead);
-    }
-    LOG_DBG("TXT", "BMP copied");
-    return true;
-  } else if (FsHelpers::hasJpgExtension(coverImagePath)) {
-    // Convert JPG/JPEG to BMP (same approach as Epub)
-    LOG_DBG("TXT", "Convert JPG cover");
-    HalFile coverJpg, coverBmp;
-    if (!Storage.openFileForRead("TXT", coverImagePath, coverJpg)) {
-      return false;
-    }
-    if (!Storage.openFileForWrite("TXT", getCoverBmpPath(), coverBmp)) {
-      return false;
-    }
-    const bool success = JpegToBmpConverter::jpegFileToBmpStream(coverJpg, coverBmp);
-
-    if (!success) {
-      LOG_ERR("TXT", "JPG conversion failed");
-      Storage.remove(getCoverBmpPath().c_str());
-    } else {
-      LOG_DBG("TXT", "JPG converted");
-    }
-    return success;
-  }
-
-  // PNG files are not supported (would need a PNG decoder)
-  LOG_ERR("TXT", "Cover requires BMP/JPG/JPEG");
-  return false;
+  return convertCoverImageToBmp(coverImagePath, getCoverBmpPath());
 }
 
 bool Txt::clearCache() const {

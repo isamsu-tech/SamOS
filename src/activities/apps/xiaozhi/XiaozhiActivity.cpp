@@ -13,6 +13,7 @@
 
 #include "sam/SamUiFont.h"
 #include "activities/network/WifiSelectionActivity.h"
+#include "activities/util/KeyboardEntryActivity.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "sam/SamAudio.h"
@@ -172,10 +173,21 @@ Rect XiaozhiActivity::statusCardRect() const {
   return Rect{kMargin, top, renderer.getScreenWidth() - 2 * kMargin, kStatusCardH};
 }
 
+// Bottom band split side by side: hold-to-talk (wide, left) and
+// text input (right), kGap apart so hit regions never touch.
 Rect XiaozhiActivity::talkButtonRect() const {
   const auto& metrics = UITheme::getInstance().getMetrics();
   const int bottom = renderer.getScreenHeight() - metrics.buttonHintsHeight - 12;
-  return Rect{kMargin, bottom - kTalkButtonH, renderer.getScreenWidth() - 2 * kMargin, kTalkButtonH};
+  const int totalW = renderer.getScreenWidth() - 2 * kMargin;
+  const int textW = 152;
+  return Rect{kMargin, bottom - kTalkButtonH, totalW - textW - kGap, kTalkButtonH};
+}
+
+Rect XiaozhiActivity::textButtonRect() const {
+  const Rect talk = talkButtonRect();
+  const int totalW = renderer.getScreenWidth() - 2 * kMargin;
+  const int textW = 152;
+  return Rect{kMargin + totalW - textW, talk.y, textW, kTalkButtonH};
 }
 
 Rect XiaozhiActivity::panelRect() const {
@@ -207,6 +219,8 @@ void XiaozhiActivity::onEnter() {
   }
   talkArmed_ = false;
   talkHeld_ = false;
+  unsentText_.clear();
+  prevTurnSeq_ = client_.snapshot().userTurnSeq;
   haveShown_ = false;
   scrollFirstLine_ = 0;
   followTail_ = true;
@@ -222,7 +236,14 @@ void XiaozhiActivity::onExit() {
   Activity::onExit();
 }
 
-void XiaozhiActivity::onReturnFromPushedActivity() { requestUpdate(); }
+void XiaozhiActivity::onReturnFromPushedActivity() {
+  // The tap/keypress that closed the pushed page (keyboard OK, Wi-Fi
+  // pick) must be released before it can start an utterance.
+  talkArmed_ = false;
+  talkHeld_ = false;
+  client_.setTalkHeld(false);
+  requestUpdate();
+}
 
 void XiaozhiActivity::prepareForSleep() {
   // Standby/sleep must not leave a live socket or claimed audio bus.
@@ -233,8 +254,10 @@ void XiaozhiActivity::prepareForSleep() {
 
 bool XiaozhiActivity::preventAutoSleep() {
   const Phase phase = client_.snapshot().phase;
+  // Queued typed text must not be dropped by a standby stop() while
+  // the session is down and waiting to reconnect.
   return phase == Phase::Connecting || phase == Phase::Activating || phase == Phase::Listening ||
-         phase == Phase::Thinking || phase == Phase::Speaking;
+         phase == Phase::Thinking || phase == Phase::Speaking || client_.hasPendingText() || !unsentText_.empty();
 }
 
 void XiaozhiActivity::scrollPage(const int dir) {
@@ -257,6 +280,24 @@ void XiaozhiActivity::openWifiPicker() {
         requestUpdate();
       },
       true);
+}
+
+void XiaozhiActivity::openTextInput() {
+  // KeyboardEntryActivity is the shared text field: on SamOS it opens
+  // in the Zhuyin IME (Latin/symbols one language key away). Works in
+  // any phase: the client queues the text, reconnects once if the
+  // session is down, and sends when connected. Cancel/empty sends
+  // nothing.
+  startActivityForResultWith<KeyboardEntryActivity>(
+      [this](const ActivityResult& result) {
+        talkArmed_ = false;
+        if (!result.isCancelled) {
+          const std::string text = std::get<KeyboardResult>(result.data).text;
+          if (!text.empty() && !client_.sendText(text)) unsentText_ = text;
+        }
+        requestUpdate();
+      },
+      tr(STR_SAM_XZ_TEXT_INPUT), std::string(), 600, InputType::Text);
 }
 
 std::string XiaozhiActivity::errorText(const Snapshot& snap) const {
@@ -283,6 +324,8 @@ std::string XiaozhiActivity::errorText(const Snapshot& snap) const {
 
 std::string XiaozhiActivity::statusText(const Snapshot& snap) const {
   if (audioBusy_) return tr(STR_SAM_XZ_ERR_BUSY);
+  // Mic/audio-session retry progress (麥克風重試 n/3) outranks phase.
+  if (snap.errorDetail.rfind("麥克風重試", 0) == 0) return snap.errorDetail;
   switch (snap.phase) {
     case Phase::Idle:
     case Phase::Connecting: return tr(STR_SAM_XZ_CONNECTING);
@@ -312,6 +355,9 @@ void XiaozhiActivity::loop() {
     }
   }
 
+  // Typed text that could not be queued yet (worker was restarting).
+  if (!unsentText_.empty() && client_.sendText(unsentText_)) unsentText_.clear();
+
   const Snapshot snap = client_.snapshot();
 
   // Push-to-talk: the original voice-dialogue key (BOOT, logical Confirm)
@@ -319,10 +365,23 @@ void XiaozhiActivity::loop() {
   // this page must be released first so it cannot start an utterance.
   int touchX = 0;
   int touchY = 0;
-  const bool touchHeld = mappedInput.isScreenTouchHeld(touchX, touchY) && inRect(touchX, touchY, talkButtonRect());
+  const bool touchDown = mappedInput.isScreenTouchHeld(touchX, touchY);
+  // Once talking, finger drift outside the button must not cut the
+  // utterance (v3.18: server sometimes heard only the first word);
+  // any continued contact keeps the hold until actual release.
+  const bool touchHeld = touchDown && (talkHeld_ || inRect(touchX, touchY, talkButtonRect()));
   const bool keyHeld = mappedInput.isPressed(MappedInputManager::Button::Confirm);
-  if (!talkArmed_ && !keyHeld && !touchHeld) talkArmed_ = true;
-  const bool held = talkArmed_ && (keyHeld || touchHeld) && !audioBusy_;
+  if (!talkArmed_ && !keyHeld && !touchDown) talkArmed_ = true;
+  bool held = talkArmed_ && (keyHeld || touchHeld) && !audioBusy_;
+  // Release hangover: a brief touch/key dropout (<350 ms) mid-hold
+  // must not end the utterance early; only a sustained release does.
+  if (held) {
+    talkReleaseSinceMs_ = 0;
+  } else if (talkHeld_) {
+    const uint32_t nowMs = millis();
+    if (talkReleaseSinceMs_ == 0) talkReleaseSinceMs_ = nowMs;
+    if (nowMs - talkReleaseSinceMs_ < 350) held = true;
+  }
   if (held != talkHeld_) {
     talkHeld_ = held;
     client_.setTalkHeld(held);
@@ -332,6 +391,10 @@ void XiaozhiActivity::loop() {
   int tapX = 0;
   int tapY = 0;
   if (mappedInput.wasScreenTapped(tapX, tapY)) {
+    if (!audioBusy_ && inRect(tapX, tapY, textButtonRect())) {
+      openTextInput();
+      return;
+    }
     if (snap.phase == Phase::NoWifi && (inRect(tapX, tapY, statusCardRect()) || inRect(tapX, tapY, talkButtonRect()))) {
       openWifiPicker();
       return;
@@ -391,7 +454,8 @@ void XiaozhiActivity::loop() {
   if (now - lastRenderCheckMs_ >= 100) {
     lastRenderCheckMs_ = now;
     const bool changed = !haveShown_ || snap.phase != shown_.phase || snap.activationCode != shown_.activationCode ||
-                         snap.userText != shown_.userText || snap.assistantText != shown_.assistantText ||
+                         snap.userText != shown_.userText || snap.userTurnSeq != shown_.userTurnSeq ||
+                         snap.assistantText != shown_.assistantText ||
                          snap.error != shown_.error || snap.errorDetail != shown_.errorDetail ||
                          snap.listenMs / 1000 != shown_.listenMs / 1000 || snap.level / 25 != shown_.level / 25;
     if (changed) requestUpdate();
@@ -478,14 +542,17 @@ void XiaozhiActivity::render(RenderLock&&) {
     // newest page in view as sentences arrive, and the reader can page
     // back through all of it (tap panel / swipe / Left-Right keys).
     const int lineH = renderer.getLineHeight(sam::SAM_XZ_FONT_ID) + 6;
-    // Archive the previous turn when a new STT result replaces it.
-    if (!snap.userText.empty() && snap.userText != prevUser_) {
+    // Archive the previous turn when a new user turn (STT or typed
+    // text) replaces it; the sequence number catches repeats of the
+    // same text, which a string comparison would miss.
+    if (!snap.userText.empty() && snap.userTurnSeq != prevTurnSeq_) {
       if (!prevUser_.empty() || !prevAssistant_.empty()) {
         history_.emplace_back(prevUser_, prevAssistant_);
         if (history_.size() > 20) history_.erase(history_.begin());
       }
       followTail_ = true;
       prevAssistant_.clear();
+      prevTurnSeq_ = snap.userTurnSeq;
     }
     prevUser_ = snap.userText;
     if (!snap.assistantText.empty()) prevAssistant_ = snap.assistantText;
@@ -589,6 +656,13 @@ void XiaozhiActivity::render(RenderLock&&) {
     const int filled = (bar.width - 4) * std::min(100, snap.level) / 100;
     if (filled > 0) renderer.fillRect(bar.x + 2, bar.y + 2, filled, bar.height - 4, false);
   }
+
+  // Text-input button beside hold-to-talk (same band, same height).
+  const Rect textBtn = textButtonRect();
+  renderer.drawRoundedRect(textBtn.x, textBtn.y, textBtn.width, textBtn.height, 3, 14, true);
+  drawCentered(renderer, UI_12_FONT_ID, textBtn,
+               textBtn.y + (textBtn.height - renderer.getLineHeight(UI_12_FONT_ID)) / 2, tr(STR_SAM_XZ_TEXT_INPUT),
+               true, EpdFontFamily::BOLD);
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), tr(STR_SELECT), tr(STR_DIR_LEFT), tr(STR_DIR_RIGHT));
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

@@ -170,13 +170,29 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // slot; fromJson() folds that range up (see LEGACY_FONT_SIZE_MAX).
   static constexpr uint8_t LEGACY_FONT_SIZE_MAX = 3;
   static constexpr uint8_t DEFAULT_FONT_POINT_SIZE = UiHighDpiProfile::enabled ? 14 : 12;
-  // Five steps shown as 20%/40%/60%/80%/100% (20% tightest). The scale
-  // shifted one step tighter than the old four-step one (old EXTRA_WIDE's
-  // value is gone; two tighter steps sit below old TIGHT), so a stored
-  // pre-shift value migrates +1 in fromJson()/loadFromBinaryFile() and
-  // keeps its name's slot -- an old TIGHT reader lands on the new, tighter
-  // TIGHT (40%), not on the value they already found too wide.
-  enum LINE_COMPRESSION { EXTRA_TIGHT = 0, TIGHT = 1, NORMAL = 2, WIDE = 3, EXTRA_WIDE = 4, LINE_COMPRESSION_COUNT };
+  // Line spacing is a free percent 0..160 (v3.40, slider or typed
+  // input), default 100. The percent keeps the meaning of the old
+  // eight-step scale (20%/40%/.../160% at step indices 0..7, equal
+  // 0.0625 factor spacing): the same percent yields the same line
+  // factor as the old step with that label, and percents between /
+  // below the old steps interpolate on the same line -- the scale
+  // anchors do not move. Stored step indices migrate to percent in
+  // fromJson()/loadFromBinaryFile() (lineSpacingScaleVersion 2).
+  static constexpr uint8_t LINE_SPACING_MIN = 0;
+  static constexpr uint8_t LINE_SPACING_MAX = 160;
+  static constexpr uint8_t LINE_SPACING_DEFAULT = 100;
+  // Legacy step indices, migration only.
+  enum LINE_COMPRESSION {
+    EXTRA_TIGHT = 0,
+    TIGHT = 1,
+    NORMAL = 2,
+    WIDE = 3,
+    EXTRA_WIDE = 4,
+    WIDE_120 = 5,
+    WIDE_140 = 6,
+    WIDE_160 = 7,
+    LINE_COMPRESSION_COUNT
+  };
   enum SYNTHETIC_BOLD {
     SYNTHETIC_BOLD_OFF = 0,
     SYNTHETIC_BOLD_LIGHT = 1,
@@ -409,7 +425,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // are selectable; SdCardFontSystem::ensureLoaded() snaps this to the nearest
   // available size (and persists the snap) whenever the family changes.
   uint8_t fontPointSize = DEFAULT_FONT_POINT_SIZE;
-  uint8_t lineSpacing = NORMAL;
+  uint8_t lineSpacing = LINE_SPACING_DEFAULT;  // percent 0..160
   uint8_t paragraphAlignment = JUSTIFIED;
   // Auto-sleep timeout setting (default 10 minutes). Legacy sleepTimeout enum values are migration-only.
   uint8_t sleepTimeoutMinutes = 10;
@@ -442,7 +458,13 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   // Show front-button hints along the bottom edge on non-touch devices.
   uint8_t showButtonHints = 1;
   uint8_t inxRecentLayout = static_cast<uint8_t>(InxRecentLayout::Flow);
+#ifdef SAMOS_LEGACY_PRODUCT
+  // SamOS library (and the file browser sharing this preference) opens as a
+  // list by default; the in-screen 清單/圖示 toggle persists the choice.
+  uint8_t inxLibraryLayout = static_cast<uint8_t>(InxItemLayout::List);
+#else
   uint8_t inxLibraryLayout = static_cast<uint8_t>(InxItemLayout::Icons);
+#endif
   uint8_t inxAppsLayout = static_cast<uint8_t>(InxItemLayout::Icons);
 #ifdef SAMOS_LEGACY_PRODUCT
   uint8_t inxTabPosition = INX_TAB_BOTTOM;
@@ -563,11 +585,12 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
   uint8_t samAlarmHour = 7;
   uint8_t samAlarmMinute = 0;
   uint8_t samAlarmAlert = 2;
-  // System UI font size: 0 small, 1 medium (upstream sizes), 2 large.
-  // Applied by sam::applyUiFont() rebinding the UI font ids.
+  // System UI font size: 0..5 小/中/正常/大/較大/特大 (1 = upstream
+  // sizes; 0..3 are the pre-v3.11 levels unchanged). Applied by
+  // sam::applyUiFont() rebinding the UI font ids.
   uint8_t samUiFontSize = 1;
   // System UI font family: 0 Noto Sans TC (default, full subset),
-  // 1 Noto Serif TC, 2 LXGW WenKai TC (UI subsets; missing glyphs fall
+  // 1 jf open 粉圓, 2 Iansui 芫荽 (UI subsets; missing glyphs fall
   // back to the default face). See sam/SamUiFont.h.
   uint8_t samUiFontFamily = 0;
   // Taiwan e-invoice carrier barcode overlaid near the top of the

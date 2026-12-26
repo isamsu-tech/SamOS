@@ -91,6 +91,7 @@ class GfxRenderer {
   Orientation orientation;
   bool fadingFix;
   mutable uint8_t syntheticBoldPixels = 0;
+  mutable bool syntheticBoldAllText_ = false;  // scope applies to every style, not only BOLD
   mutable const uint8_t* textCoverageCurve_ = nullptr;  // 16 entries; null = coverage as drawn
   mutable uint8_t textSpread_ = 0;                      // 0 none, 1 half a pixel, 2 a pixel (TextWeightScope)
   uint8_t* frameBuffer = nullptr;
@@ -141,6 +142,9 @@ class GfxRenderer {
   std::map<int, std::array<int, 2>> fallbackFontMap_;
   // fontId -> the family it should actually resolve to (see setPreferredFont()).
   std::map<int, int> preferredFontMap_;
+  // Ids whose preferred face wins whole-run resolution regardless of
+  // coverage (see setSizePreferredFont()).
+  std::array<int, 4> sizePreferredFontIds_{};
   // The family a font id really resolves to (identity unless rebound). EVERY path that
   // looks a family up -- glyph coverage, metrics, preloading -- must go through this,
   // or a rebound id is laid out with the built-in face and drawn in the SD one.
@@ -148,6 +152,14 @@ class GfxRenderer {
 
   // Resolve a missing-glyph fallback; the high-density profile checks whole-run coverage.
   int resolveTextFontId(int fontId, const char* text, EpdFontFamily::Style style) const;
+  // Per-codepoint fallback: first face in the fallback chain of fontId /
+  // resolvedFontId that has cp, or nullptr. glyphFont (optional out) gets
+  // the owning family. Whole-run resolution can still pick a face lacking
+  // one character (v3.13: 瑋 in a music title was in no chain face, so it
+  // boxed); drawing and measuring must both consult this so a covered
+  // character neither boxes nor measures as the placeholder box.
+  const EpdGlyph* fallbackGlyphFor(int fontId, int resolvedFontId, uint32_t cp, EpdFontFamily::Style style,
+                                   const EpdFontFamily** glyphFont = nullptr) const;
   void ensureSdGlyphsResident(int fontId, const char* text, EpdFontFamily::Style style, bool metadataOnly) const;
 
   void renderChar(const EpdFontFamily& fontFamily, uint32_t cp, int* x, int* y, bool pixelState,
@@ -254,6 +266,23 @@ class GfxRenderer {
   // every other target behaves exactly as before.
   void setPreferredFont(int fontId, int preferredFontId) { preferredFontMap_[fontId] = preferredFontId; }
   void clearPreferredFonts() { preferredFontMap_.clear(); }
+  // Mark an id size-preferred: whole-run resolution always returns its
+  // preferred face, even when a fallback face covers more of the run.
+  // For ids bound to a larger face than their fallback chain's tail
+  // (SamOS reader-menu id: 14pt menu faces over a 12pt full subset),
+  // best-coverage resolution would shrink an entire chapter/book title
+  // to the tail size over one rare glyph; size-preferred keeps the run
+  // at the bound size and lets per-codepoint fallback fill the missing
+  // glyphs from the chain (same-size face first, tail last). Idempotent.
+  void setSizePreferredFont(int fontId) {
+    for (int& slot : sizePreferredFontIds_) {
+      if (slot == fontId) return;
+      if (slot == 0) {
+        slot = fontId;
+        return;
+      }
+    }
+  }
   // Ensure SD card font glyph data is loaded for the given text. Called from layout code
   // (which holds a const GfxRenderer&) before measuring word widths. Safe to call on non-SD fonts (no-op).
   // styleMask: bitmask of styles to prepare (bit 0=regular, 1=bold, 2=italic, 3=bold-italic).
@@ -445,19 +474,27 @@ class GfxRenderer {
   const uint8_t* textCoverageCurve() const { return textCoverageCurve_; }
   uint8_t textSpread() const { return textSpread_; }
 
+  // Default: only BOLD-styled runs are dilated (UI headings on a one-weight
+  // CJK face). allText=true dilates every run in scope: the reader's 偽粗體
+  // setting, whose body text is REGULAR and so never saw the effect before.
   class SyntheticBoldScope {
    public:
-    SyntheticBoldScope(const GfxRenderer& renderer, const uint8_t pixels)
-        : renderer_(renderer), previous_(renderer.syntheticBoldPixels) {
+    SyntheticBoldScope(const GfxRenderer& renderer, const uint8_t pixels, const bool allText = false)
+        : renderer_(renderer), previous_(renderer.syntheticBoldPixels), previousAllText_(renderer.syntheticBoldAllText_) {
       renderer_.syntheticBoldPixels = pixels <= MAX_SYNTHETIC_BOLD_PIXELS ? pixels : MAX_SYNTHETIC_BOLD_PIXELS;
+      renderer_.syntheticBoldAllText_ = allText;
     }
-    ~SyntheticBoldScope() { renderer_.syntheticBoldPixels = previous_; }
+    ~SyntheticBoldScope() {
+      renderer_.syntheticBoldPixels = previous_;
+      renderer_.syntheticBoldAllText_ = previousAllText_;
+    }
     SyntheticBoldScope(const SyntheticBoldScope&) = delete;
     SyntheticBoldScope& operator=(const SyntheticBoldScope&) = delete;
 
    private:
     const GfxRenderer& renderer_;
     uint8_t previous_;
+    bool previousAllText_;
   };
 
   // Layout may use advance-only SD font tables; rendered measurement includes kerning and ligatures.
