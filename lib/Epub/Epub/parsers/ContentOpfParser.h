@@ -70,7 +70,21 @@ class ContentOpfParser final : public Print {
   std::string tocNcxPath;
   std::string tocNavPath;  // EPUB 3 nav document path
   std::string coverItemHref;
+  // meta name="cover" naming an XHTML wrapper item instead of an image: the
+  // page whose first image is the cover (resolved by Epub, like the guide).
+  std::string metaCoverPageHref;
+  // meta name="cover" whose content is an image path rather than a manifest
+  // id (some producers write it that way); only a fallback, a manifest item
+  // with that id still wins via coverItemHref.
+  std::string metaCoverDirectHref;
   std::string guideCoverPageHref;  // Guide reference with type="cover" or "cover-page" (points to XHTML wrapper)
+  // First spine itemref, captured even without a metadata cache so the cover
+  // fallback can resolve it in a second OPF pass (wantedItemId below) instead
+  // of retaining the whole manifest or writing the .items.bin temp store.
+  std::string firstSpineIdref;
+  // Set before parsing to resolve one manifest id to its href.
+  std::string wantedItemId;
+  std::string wantedItemHref;
   std::string textReferenceHref;
   std::vector<std::string> cssFiles;  // CSS stylesheet paths
 

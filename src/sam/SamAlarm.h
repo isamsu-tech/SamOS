@@ -27,4 +27,10 @@ void alarmRingStarted();
 void alarmRingStopped();
 bool alarmRinging();
 
+// Seconds until the next alarm minute starts (today if still ahead,
+// else tomorrow); 0 when disabled or the clock is not set. Standby
+// light sleep caps its slice at this so the ring check in
+// ActivityManager::loop() runs inside the alarm minute.
+uint32_t alarmSecondsUntil();
+
 }  // namespace sam

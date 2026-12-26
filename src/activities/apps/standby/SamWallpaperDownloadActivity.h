@@ -50,6 +50,7 @@ class SamWallpaperDownloadActivity final : public Activity {
   uint8_t lastPercent_ = 0;
   bool cancelRequested_ = false;
   bool usedNetwork_ = false;
+  bool wifiWasConnected_ = false;  // pre-existing link: keep it up on exit (v3.19)
 };
 
 #endif

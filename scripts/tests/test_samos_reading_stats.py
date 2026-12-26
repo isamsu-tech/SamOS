@@ -1,4 +1,4 @@
-"""SamOS reading statistics: one page, the logo's dog reacting to today's reading."""
+"""SamOS reading statistics: one page, the sheep reading beside today's progress."""
 from pathlib import Path
 import re
 import unittest

@@ -34,5 +34,21 @@ void alarmRingStarted() { ringing = true; }
 void alarmRingStopped() { ringing = false; }
 bool alarmRinging() { return ringing; }
 
+uint32_t alarmSecondsUntil() {
+  if (SETTINGS.samAlarmEnabled == 0) return 0;
+  std::tm local{};
+  if (!halClock.localTime(local)) return 0;
+  const int32_t nowSec = local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec;
+  const int32_t alarmSec = SETTINGS.samAlarmHour * 3600 + SETTINGS.samAlarmMinute * 60;
+  int32_t delta = alarmSec - nowSec;
+  if (delta <= 0) {
+    // Inside the alarm minute (not yet fired or ringing): wake now.
+    // Past it: tomorrow's alarm.
+    if (delta > -60) return 1;
+    delta += 24 * 3600;
+  }
+  return static_cast<uint32_t>(delta);
+}
+
 }  // namespace sam
 #endif  // SAMOS_PRODUCT

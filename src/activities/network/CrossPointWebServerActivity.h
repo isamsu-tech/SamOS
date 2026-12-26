@@ -34,9 +34,14 @@ class CrossPointWebServerActivity final : public Activity {
   // Network mode
   NetworkMode networkMode = NetworkMode::JOIN_NETWORK;
   bool isApMode = false;
+  bool wifiWasConnected = false;  // pre-existing link: keep it up on exit (v3.19)
+  std::string priorWifiSsid;      // SSID of that link, restored after hotspot (v3.42)
   // Set when re-entered after the heap-defrag reboot: skip mode selection, go
   // straight to Join Network, and don't reboot again.
   bool startInJoinNetwork = false;
+  // Storage network transfer: mode selection lists Join Network / Create
+  // Hotspot only (no Calibre / USB Drive rows).
+  bool wifiOrHotspotOnly = false;
 
   // Web server - owned by this activity
   std::unique_ptr<CrossPointWebServer> webServer;
@@ -71,8 +76,10 @@ class CrossPointWebServerActivity final : public Activity {
 
  public:
   explicit CrossPointWebServerActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
-                                       bool startInJoinNetwork = false)
-      : Activity("CrossPointWebServer", renderer, mappedInput), startInJoinNetwork(startInJoinNetwork) {}
+                                       bool startInJoinNetwork = false, bool wifiOrHotspotOnly = false)
+      : Activity("CrossPointWebServer", renderer, mappedInput),
+        startInJoinNetwork(startInJoinNetwork),
+        wifiOrHotspotOnly(wifiOrHotspotOnly) {}
   void onEnter() override;
   void onExit() override;
   void loop() override;

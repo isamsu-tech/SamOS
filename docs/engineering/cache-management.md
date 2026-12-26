@@ -20,9 +20,18 @@ thumbnail height. Lyra Carousel redirects only its in-memory `RecentBook` copy
 to `cover.bmp`, generating that full cover when missing; switching themes must
 not replace the persisted template.
 
-When an EPUB has no `book.bin`, thumbnail generation first builds metadata but
-continues to skip CSS. Inx resolves each target and compatibility thumbnail at
-most once per Activity, displays the existing localized loading popup while it
+Thumbnail generation reads the cover from source without building the reading
+cache: EPUB cover discovery is metadata/`cover-image`, then the guide cover
+page, then the first image on the first spine page (a cached empty
+`coverItemHref` re-reads the OPF instead of trusting `book.bin`); TXT/MD use a
+same-name companion image (`book.jpg`/`png`/`bmp` beside `book.txt`/`book.md`,
+then `cover.*`) and share the `epub_<hash>` thumbnail path. A failed EPUB
+thumbnail writes a versioned `thumb_<height>.bmp.failv2` marker — never an
+empty thumbnail — so coverless books are not re-parsed on every shelf/home
+visit, while a legacy empty thumbnail, a new `cover.override`, a new
+companion image, or a marker-version bump retries generation. Inx resolves
+each target and compatibility thumbnail at most once per Activity, displays
+the existing localized loading popup while it
 generates the missing covers under one framebuffer loan, then performs one
 final screen refresh. `Missing` is Activity-local, so leaving and reopening the
 theme allows a failed cover to be retried.

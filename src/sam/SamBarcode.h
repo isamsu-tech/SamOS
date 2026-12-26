@@ -39,10 +39,30 @@ std::string sanitize(const std::string& text);
 // non-encodable character.
 std::vector<std::string> encode(const std::string& text);
 
-// Total width in narrow-element units including both 10-unit quiet
-// zones and the inter-character gaps (wide element = 3 units, the
-// ratio drawOverlay uses at full screen), or 0 if empty.
-int moduleCount(const std::string& text);
+// Pixel layout of the encoded barcode at a given total width.
+// `elements` holds the bar/space widths in order (alternating, starting
+// and ending with a bar; the inter-character gaps are included as
+// narrow spaces), and `quietWidth` is the white quiet zone on EACH
+// side, so quietWidth * 2 + sum(elements) == totalWidth.
+struct Layout {
+  int totalWidth = 0;
+  int quietWidth = 0;
+  std::vector<int> elements;
+};
+
+// Size the barcode to fill `targetWidth` exactly (v3.15, user request:
+// as wide as the card allows, ~448 px on the 480 px screen with 16 px
+// clear on each side). No integer narrow/wide pair reaches that width
+// at a legal Code 39 ratio (narrow 2 / wide 6 totals 358 px, narrow 3
+// overshoots), so the narrow element is fractional -- wide:narrow =
+// 2.5:1, each element rounded from its cumulative position, which at
+// full screen gives narrow 2-3 px, wide 6-7 px and a 28 px quiet zone
+// (>= 10 narrow elements). Small targets (the settings preview) where
+// a fractional narrow element would blur wide and narrow together fall
+// back to the widest integer pair that fits, so totalWidth may then be
+// less than targetWidth (or more, if even 1 px elements cannot fit;
+// drawOverlay clips). Empty layout when the text is not encodable.
+Layout computeLayout(const std::string& text, int targetWidth);
 
 // Draw the white barcode card inside `area`, anchored to its top with a
 // margin (never flush with the edge): the text right-aligned at the card's

@@ -95,6 +95,11 @@ class TextSettingsActivity final : public UiTabListActivity {
   void rebuildSizeList();
   void confirmLayoutRow(int row);
   void confirmStyleRow(int row);
+  // Line-spacing editor chosen in the chooser popup (0 slider,
+  // 1 number input); opened from handleCustomInput() once the
+  // popup has dismissed, never from inside its callback.
+  int pendingLineSpacingEditor_ = -1;
+  void openLineSpacingEditor(int mode);
   // Applies the row at the given list index for the active tab (Confirm and tap share this).
   void activateRow(int row);
 

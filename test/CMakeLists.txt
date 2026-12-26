@@ -234,3 +234,7 @@ add_test(NAME RealImageDecoderCancellation
 add_test(NAME TextSettingsFontExit
   COMMAND ${Python3_EXECUTABLE} ${REPO_ROOT}/scripts/tests/test_text_settings_font_exit.py)
 add_subdirectory(sam_engines)
+add_subdirectory(moon_po_sync)
+add_subdirectory(sam_barcode)
+
+add_subdirectory(sam_bt_media_key)

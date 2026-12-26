@@ -23,7 +23,9 @@ const char* TxtToHtml::cacheVersionTag(std::string_view filename) {
 #endif
 #endif
 #ifdef SAMOS_PRODUCT
-  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 4 -->";
+  // v5 (SamOS v3.6): TXT is split into one spine per chapter; a cached
+  // whole-book html/0.html must not validate against the chapter layout.
+  return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 5 -->";
 #else
   return FsHelpers::hasMarkdownExtension(filename) ? "<!-- MD_CACHE_VERSION: 2 -->" : "<!-- TXT_CACHE_VERSION: 2 -->";
 #endif
@@ -95,7 +97,7 @@ bool TxtToHtml::stream(std::string_view filename, void* readerCtx, int (*readFn)
   int inputSize = 0;
   uint8_t stash[4] = {};
   size_t stashPos = sizeof(stash);  // bytes in [stashPos, 4) replay next
-  uint32_t source = 0;
+  uint32_t source = options.sourceStart;
   uint32_t visible = 1;  // The body opens with one newline, counted by ChapterHtmlSlimParser.
   bool readError = false;
   const auto readByte = [&]() -> int {

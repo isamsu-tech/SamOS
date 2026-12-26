@@ -1,5 +1,30 @@
 #pragma once
 
+#include <cstdint>
+
+// v3.45 light-sleep counters, always compiled: cumulative since boot.
+// (v3.50: the standby-screen overlay that drew them is removed; the
+// counters and light sleep itself stay.) lastReason: 0 none, 1 timer,
+// 2 key released, 3 key held,
+// 4 failed. blocked: 0 none, 1 WiFi up (light sleep withheld),
+// 2 other activity/radio/audio, 5 WiFi disconnected on purpose for
+// light sleep (v3.49; 3/4 were the retired modem/autoLS standby).
+namespace standby_diag {
+inline uint32_t g_lsSleeps = 0;
+inline uint32_t g_lsTimerWakes = 0;
+inline uint32_t g_lsKeyWakes = 0;
+inline uint32_t g_lsFailWakes = 0;
+inline uint32_t g_lsLastSliceSec = 0;
+inline uint8_t g_lsLastReason = 0;
+inline uint8_t g_lsBlocked = 0;
+// v3.46: raw esp_light_sleep_start result, wake cause, and how long the
+// last slice actually slept, so a photo separates "never slept"
+// (reject/error, dur~0) from "slept and woke wrong".
+inline int32_t g_lsLastError = 0;
+inline int32_t g_lsLastCause = -1;
+inline uint32_t g_lsLastDurMs = 0;
+}  // namespace standby_diag
+
 // Standby wake diagnostics, compiled in only with -DSAMOS_STANDBY_DIAG=1. Light sleep
 // drops the USB serial link, so lines written around a wake are lost: each note also
 // goes into a ring that is printed again once the device has stayed awake.

@@ -36,20 +36,30 @@ constexpr UIIcon menuIcons[NetworkModeSelectionActivity::MENU_ITEM_COUNT] = {
 };
 }  // namespace
 
-NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
-    : UiListActivity("NetworkModeSelection", renderer, mappedInput) {
+NetworkModeSelectionActivity::NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                           const bool wifiOrHotspotOnly)
+    : UiListActivity("NetworkModeSelection", renderer, mappedInput), wifiOrHotspotOnly(wifiOrHotspotOnly) {
   // Entirely static, so built once here rather than every buildScreen() call.
-  for (int i = 0; i < MENU_ITEM_COUNT; i++) {
+  // Transfer mode compacts Join Network + Create Hotspot into rows 0/1;
+  // modeForIndex() maps row 1 back to CREATE_HOTSPOT (not CONNECT_CALIBRE).
+  static constexpr int transferRows[2] = {0, 2};  // menuItems indices
+  for (int i = 0; i < visibleCount(); i++) {
+    const int source = wifiOrHotspotOnly ? transferRows[i] : i;
     fui::ListItem item;
-    item.label = I18N.get(menuItems[i]);
-    item.subtitle = I18N.get(menuDescs[i]);
-    item.icon = listIconFor(menuIcons[i], 32);  // subtitle rows carry the larger icon
+    item.label = I18N.get(menuItems[source]);
+    item.subtitle = I18N.get(menuDescs[source]);
+    item.icon = listIconFor(menuIcons[source], 32);  // subtitle rows carry the larger icon
     item.actionValue = static_cast<int16_t>(i);
     rowItems_[i] = item;
   }
 }
 
-int NetworkModeSelectionActivity::listCount() const { return MENU_ITEM_COUNT; }
+NetworkMode NetworkModeSelectionActivity::modeForIndex(const int index) const {
+  if (wifiOrHotspotOnly) return index == 0 ? NetworkMode::JOIN_NETWORK : NetworkMode::CREATE_HOTSPOT;
+  return static_cast<NetworkMode>(index);
+}
+
+int NetworkModeSelectionActivity::listCount() const { return visibleCount(); }
 
 const char* NetworkModeSelectionActivity::headerTitle() const { return tr(STR_FILE_TRANSFER); }
 
@@ -59,7 +69,7 @@ void NetworkModeSelectionActivity::activateIndex(const int index) {
   app.clearTapFlash();
   nav.selected = index;
 
-  onModeSelected(static_cast<NetworkMode>(index));
+  onModeSelected(modeForIndex(index));
 }
 
 void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
@@ -73,7 +83,7 @@ void NetworkModeSelectionActivity::buildScreen(UiScreen& screen) {
   // repaint.
   fui::ListProps props;
   props.items = rowItems_;
-  props.count = static_cast<uint16_t>(MENU_ITEM_COUNT);
+  props.count = static_cast<uint16_t>(visibleCount());
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   props.subtitleText = screen.theme().smallText;

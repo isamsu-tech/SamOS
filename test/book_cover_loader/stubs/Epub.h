@@ -22,15 +22,34 @@ class Epub {
   }
   std::string getThumbBmpPath(int height) const { return "/.crosspoint/epub/thumb_" + std::to_string(height) + ".bmp"; }
   std::string getCoverBmpPath(bool = false) const { return "/.crosspoint/epub/cover.bmp"; }
-  bool generateThumbBmp(int height) const {
-    ++cover_stub::epubThumbnailGenerations;
+  bool generateThumbBmpFromSource(int height) const {
     const std::string output = getThumbBmpPath(height);
-    if (path.find("coverless") == std::string::npos) return cover_stub::writeBmp(output);
-    if (hasCoverOverride()) {
-      ++cover_stub::overrideConversions;
+    const std::string marker = output + ".failv2";
+    setupCacheDir();
+    // Current-version failure marker skips generation; an override bypasses it.
+    if (Storage.exists(marker.c_str()) && !hasCoverOverride()) return false;
+    ++cover_stub::epubThumbnailGenerations;
+    if (path.find("coverless") == std::string::npos) {
+      Storage.remove(marker.c_str());
       return cover_stub::writeBmp(output);
     }
-    return cover_stub::writeEmpty(output) && false;
+    if (hasCoverOverride()) {
+      ++cover_stub::overrideConversions;
+      Storage.remove(marker.c_str());
+      return cover_stub::writeBmp(output);
+    }
+    cover_stub::writeEmpty(marker);
+    return false;
+  }
+  bool loadMetadata(std::string& title, std::string& author) const {
+    if (path.find(".txt") != std::string::npos || path.find(".md") != std::string::npos) {
+      title = "Text title";
+      author.clear();
+    } else {
+      title = "EPUB title";
+      author = "EPUB author";
+    }
+    return true;
   }
   bool generateCoverBmp(bool = false) const {
     ++cover_stub::fullCoverGenerations;

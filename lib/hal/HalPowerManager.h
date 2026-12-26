@@ -44,6 +44,10 @@ class HalPowerManager {
 
   enum LockMode { None, NormalSpeed };
   LockMode currentLockMode = None;
+  // v3.48: true while esp_pm automatic light sleep owns the CPU clock
+  // (WiFi-connected standby). setPowerSaving() must not fight PM DFS
+  // with manual setCpuFrequencyMhz() transitions in that window.
+  bool autoLightSleep_ = false;
   SemaphoreHandle_t modeMutex = nullptr;  // Protect lock mode, clock transitions, and isLowPower
 
  public:
@@ -63,6 +67,18 @@ class HalPowerManager {
 
   // Control CPU frequency for power saving
   void setPowerSaving(bool enabled);
+
+  // v3.48 WiFi standby automatic light sleep (Metalio): esp_pm DFS
+  // 80-240 MHz with light_sleep_enable, power key (GPIO3, low level)
+  // armed as a wake source. The caller keeps the station in
+  // WIFI_PS_MIN_MODEM so the association survives; PM locks held by
+  // the WiFi driver gate the actual sleep between DTIM beacons.
+  // setWifiAutoLightSleep(false) restores min=max=normalFreq with
+  // light sleep off and clears the GPIO wake/interrupt state.
+  // Returns false when PM is not compiled in or configure failed;
+  // the caller then stays on the v3.47 modem-sleep-only standby.
+  bool setWifiAutoLightSleep(bool enabled);
+  bool wifiAutoLightSleep() const { return autoLightSleep_; }
 
   // Setup wake up GPIO and enter deep sleep
   // Should be called inside main loop() to handle the currentLockMode

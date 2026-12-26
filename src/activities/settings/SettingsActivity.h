@@ -226,16 +226,26 @@ class SettingsActivity final : public UiTabListActivity {
   std::vector<SettingInfo> controlsSettings;
   std::vector<SettingInfo> systemSettings;
 #ifdef SAMOS_LEGACY_PRODUCT
-  bool categoryRoot_ = true;
-  freeink::ui::ListNav categoryNav_;
-  void openSamCategory(int index);
-  void backToSamCategories();
+  // SamOS v3.11: one scrolling page. The profile card stays fixed on top;
+  // below it the five section headings (顯示/閱讀/網路與同步/書庫與檔案/系統)
+  // each own a rounded box of rows. Selection and touch use a flat index
+  // across all sections (nav.selected); samScrollY_ is the pixel offset of
+  // the section list inside its viewport, clamped in buildScreen against
+  // samScrollMax_ (both re-derived every build, so font-size changes and
+  // rebuilt lists cannot strand the viewport past the end).
+  int samScrollY_ = 0;
+  int samScrollMax_ = 0;
+  int samViewportH_ = 0;
+  int samLastSelected_ = -1;
   // Move existing entries into these on rebuild; never clone the settings.
   std::vector<SettingInfo> librarySettings;
   std::vector<SettingInfo> connectionSettings;
-  std::vector<SettingInfo> fontSettings;
   void reorganizeSamSettings();
   static const char* samSettingDescription(const SettingInfo& setting);
+  int samFlatCount() const;
+  bool samLocateFlat(int flat, int& category, int& index) const;
+  int samFlatIndex(int category, int index) const;
+  void drawSamSettings(UiScreen& screen);
 #endif
   const std::vector<SettingInfo>* currentSettings = nullptr;
 
@@ -258,13 +268,16 @@ class SettingsActivity final : public UiTabListActivity {
   void rebuildAccordionRows();
 
 #ifdef SAMOS_LEGACY_PRODUCT
-  static constexpr int categoryCount = 6;
-  static constexpr StrId categoryNames[categoryCount] = {StrId::STR_SAM_CAT_DISPLAY,    StrId::STR_SAM_CAT_READER,
-                                                         StrId::STR_SAM_CAT_CONNECTION, StrId::STR_SAM_CAT_FONTS,
-                                                         StrId::STR_SAM_CAT_LIBRARY,    StrId::STR_SAM_CAT_SYSTEM};
+  // v3.11 headings, in page order. There is no 字型管理 heading any more:
+  // the font-library entry lives on the Storage page, and the system font
+  // family/size rows sit at the top of 顯示.
+  static constexpr int categoryCount = 5;
+  static constexpr StrId categoryNames[categoryCount] = {StrId::STR_SAM_CAT_DISPLAY, StrId::STR_SAM_CAT_READER,
+                                                         StrId::STR_SAM_CAT_CONNECTION, StrId::STR_SAM_CAT_LIBRARY,
+                                                         StrId::STR_SAM_CAT_SYSTEM};
   static constexpr StrId categoryDescriptions[categoryCount] = {
-      StrId::STR_SAM_DESC_DISPLAY,      StrId::STR_SAM_DESC_READER, StrId::STR_SAM_DESC_CONNECTION,
-      StrId::STR_SAM_FONT_IMPORT_TYPES, StrId::STR_SAM_DESC_SLEEP,  StrId::STR_SAM_DESC_SYSTEM};
+      StrId::STR_SAM_DESC_DISPLAY, StrId::STR_SAM_DESC_READER, StrId::STR_SAM_DESC_CONNECTION,
+      StrId::STR_SAM_DESC_SLEEP,   StrId::STR_SAM_DESC_SYSTEM};
 #else
   static constexpr int categoryCount = 4;
   static constexpr StrId categoryNames[categoryCount] = {StrId::STR_CAT_DISPLAY, StrId::STR_CAT_READER,
@@ -316,16 +329,10 @@ class SettingsActivity final : public UiTabListActivity {
   void onEnter() override;
   void onExit() override;
   void render(RenderLock&&) override;
-  MainTab mainTab() const override {
-#ifdef SAMOS_LEGACY_PRODUCT
-    return categoryRoot_ ? MainTab::Settings : MainTab::None;
-#else
-    return MainTab::Settings;
-#endif
-  }
+  MainTab mainTab() const override { return MainTab::Settings; }
   bool mainTabBackReturnsToTabs() const override {
 #ifdef SAMOS_LEGACY_PRODUCT
-    return categoryRoot_;
+    return true;  // the single scrolling page is the tab root
 #else
     return !usesAccordion() || expandedCategories == 0;
 #endif

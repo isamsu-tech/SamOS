@@ -27,24 +27,23 @@ return left + contentWidth - layoutY - cellWidth;
 // How one codepoint is drawn inside a column.
 enum class GlyphKind: uint8_t {
 Upright, // CJK and most symbols: upright, centred in the column
-SentencePunct, // 、。；： fullwidth ink sits bottom-left in the em box; nudge to centre
 RotatedBracket, // 「」『』（）《》〈〉〔〕〖〗 — — …: rotate to the vertical form
 };
 
+// Sentence punctuation (、。；：，．) is Upright on purpose: the Traditional
+// Chinese faces SamOS ships and loads already centre that ink in its em box
+// (unlike Simplified/Japanese faces, where it sits bottom-left), so drawing
+// it like any other upright glyph centres it in the column. An earlier
+// quarter-em nudge for the bottom-left convention pushed it visibly right
+// of the column centre on device.
 constexpr GlyphKind classify(const uint32_t cp) {
 switch (cp) {
-case 0x3001: // 、
-case 0x3002: // 。
-case 0xFF1B: // ；
-case 0xFF1A: // ：
-case 0xFF0C: // ，
-case 0xFF0E: // ．
-return GlyphKind::SentencePunct;
 case 0x300C: // 「
 case 0x300D: // 」
 case 0x300E: // 『
 case 0x300F: // 』
-case 0x3010: //
+case 0x3010: // 【
+case 0x3011: // 】
 case 0x3014: // 〔
 case 0x3015: // 〕
 case 0x3016: // 〖
@@ -67,6 +66,45 @@ case 0x301C: // 〜 wave dash
 return GlyphKind::RotatedBracket;
 default:
 return GlyphKind::Upright;
+}
+}
+
+// The glyph to actually draw for a RotatedBracket codepoint.
+//
+// A bracket's vertical form is its horizontal form rotated 90 degrees
+// clockwise on screen (「 opens downward toward the text below it, 」
+// opens upward toward the text above it). The renderer's rotated-text
+// path turns glyphs the other way -- a glyph's right side points up the
+// screen, which is what makes a Latin run read bottom-to-top -- so a
+// bracket drawn as itself comes out as its pair mate: 「 looked like 」
+// and vice versa on device. Paired brackets in these faces are each
+// other's 180-degree rotation, so drawing the counterpart through that
+// same path lands exactly where clockwise-rotating the original would,
+// ink position included. Unpaired marks (dashes, ellipsis, tildes) are
+// unchanged by the swap and return themselves.
+constexpr uint32_t rotatedCounterpart(const uint32_t cp) {
+switch (cp) {
+case 0x300C: return 0x300D; // 「 -> 」
+case 0x300D: return 0x300C; // 」 -> 「
+case 0x300E: return 0x300F; // 『 -> 』
+case 0x300F: return 0x300E; // 』 -> 『
+case 0x3010: return 0x3011; // 【 -> 】
+case 0x3011: return 0x3010; // 】 -> 【
+case 0x3014: return 0x3015; // 〔 -> 〕
+case 0x3015: return 0x3014; // 〕 -> 〔
+case 0x3016: return 0x3017; // 〖 -> 〗
+case 0x3017: return 0x3016; // 〗 -> 〖
+case 0x3008: return 0x3009; // 〈 -> 〉
+case 0x3009: return 0x3008; // 〉 -> 〈
+case 0x300A: return 0x300B; // 《 -> 》
+case 0x300B: return 0x300A; // 》 -> 《
+case 0xFF08: return 0xFF09; // （ -> ）
+case 0xFF09: return 0xFF08; // ） -> （
+case 0xFF3B: return 0xFF3D; // ［ -> ］
+case 0xFF3D: return 0xFF3B; // ］ -> ［
+case 0xFF5B: return 0xFF5D; // ｛ -> ｝
+case 0xFF5D: return 0xFF5B; // ｝ -> ｛
+default: return cp;
 }
 }
 

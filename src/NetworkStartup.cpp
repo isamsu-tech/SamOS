@@ -8,10 +8,12 @@
 
 #if !defined(SIMULATOR)
 #include <esp_heap_caps.h>
+#include <esp_wifi.h>
 #include <sdkconfig.h>
 #endif
 
 #include "BleInput.h"
+#include "WifiCredentialStore.h"
 #include "SdCardFontSystem.h"
 #include "activities/RenderLock.h"
 
@@ -37,6 +39,22 @@ static_assert(shouldReleaseRenderMemory({MIN_FREE_PSRAM - 1, MIN_FREE_INTERNAL, 
 static_assert(shouldReleaseRenderMemory({MIN_FREE_PSRAM, MIN_FREE_INTERNAL - 1, MIN_LARGEST_INTERNAL_BLOCK}));
 static_assert(shouldReleaseRenderMemory({MIN_FREE_PSRAM, MIN_FREE_INTERNAL, MIN_LARGEST_INTERNAL_BLOCK - 1}));
 static_assert(!shouldReleaseRenderMemory({MIN_FREE_PSRAM, MIN_FREE_INTERNAL, MIN_LARGEST_INTERNAL_BLOCK}));
+
+// Standby WiFi restore state (see NetworkStartup.h). One static SSID
+// copy (<= 32 bytes) instead of a heap object per wake: the Standby
+// activity that snapshot it no longer exists when this runs.
+constexpr uint32_t kStandbyRestoreTimeoutMs = 15000u;  // same as the silent-connect timeout
+std::string g_standbyRestoreSsid;
+bool g_standbyRestoreArmed = false;
+bool g_standbyRestoreStarted = false;
+uint32_t g_standbyRestoreDeadlineMs = 0;
+
+void clearStandbyRestore() {
+  g_standbyRestoreSsid.clear();
+  g_standbyRestoreArmed = false;
+  g_standbyRestoreStarted = false;
+  g_standbyRestoreDeadlineMs = 0;
+}
 
 MemorySnapshot readMemorySnapshot() {
 #if defined(SIMULATOR)
@@ -100,6 +118,108 @@ bool setMode(GfxRenderer& renderer, const wifi_mode_t mode) {
 #endif
   logMemory(started ? "WiFi mode ready" : "WiFi mode failed");
   return started;
+}
+
+bool isConnected() { return WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0); }
+
+bool reconnectSavedInBackground(GfxRenderer& renderer) {
+  WIFI_STORE.ensureLoaded();
+  return reconnectSsidInBackground(renderer, WIFI_STORE.getLastConnectedSsid());
+}
+
+bool reconnectSsidInBackground(GfxRenderer& renderer, const std::string& ssid) {
+  if (isConnected()) {
+    LOG_INF("WIFI", "Already connected to %s, not reconnecting", WiFi.SSID().c_str());
+    return true;
+  }
+  if (ssid.empty()) return false;
+  WIFI_STORE.ensureLoaded();
+  const auto cred = WIFI_STORE.findCredential(ssid);
+  if (!cred) return false;
+  if (!setMode(renderer, WIFI_STA)) return false;
+  // Association + DHCP run in the WiFi task; the UI/reader proceeds
+  // immediately and entries that need the network find it up.
+  if (cred->hasApInfo()) {
+    WiFi.begin(cred->ssid.c_str(), cred->password.c_str(), cred->channel, cred->bssid.data());
+  } else if (cred->password.empty()) {
+    WiFi.begin(cred->ssid.c_str());
+  } else {
+    WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
+  }
+  LOG_INF("WIFI", "Background re-join of saved AP %s started", cred->ssid.c_str());
+  return true;
+}
+
+void armStandbyWifiRestore(const std::string& ssid) {
+  g_standbyRestoreSsid = ssid;
+  g_standbyRestoreArmed = !ssid.empty();
+  g_standbyRestoreStarted = false;
+  g_standbyRestoreDeadlineMs = 0;
+  LOG_INF("WIFI", "Standby WiFi restore armed for %s", ssid.c_str());
+}
+
+void cancelStandbyWifiRestore() {
+  if (!g_standbyRestoreArmed) return;
+  LOG_INF("WIFI", "Standby WiFi restore of %s cancelled, network page owns the radio",
+          g_standbyRestoreSsid.c_str());
+  clearStandbyRestore();
+}
+
+void pumpStandbyWifiRestore(GfxRenderer& renderer, const bool mayStart) {
+  if (!g_standbyRestoreArmed) return;
+
+  if (!g_standbyRestoreStarted) {
+    if (!mayStart) return;  // still at rest / shutting down: stay off
+    if (isConnected()) {
+      LOG_INF("WIFI", "Standby WiFi restore not needed, already connected to %s", WiFi.SSID().c_str());
+      clearStandbyRestore();
+      return;
+    }
+    if ((WiFi.getMode() & WIFI_MODE_AP) != 0) {
+      LOG_INF("WIFI", "Standby WiFi restore cancelled, AP mode owns the radio");
+      clearStandbyRestore();
+      return;
+    }
+    if (!reconnectSsidInBackground(renderer, g_standbyRestoreSsid)) {
+      // No saved credential or the radio would not start: stay truthfully
+      // off instead of retrying behind the user's back.
+      LOG_ERR("WIFI", "Standby WiFi restore of %s could not start", g_standbyRestoreSsid.c_str());
+      clearStandbyRestore();
+      return;
+    }
+    g_standbyRestoreStarted = true;
+    g_standbyRestoreDeadlineMs = millis() + kStandbyRestoreTimeoutMs;
+    return;
+  }
+
+  if (isConnected()) {
+    LOG_INF("WIFI", "Standby WiFi restore %s: connected to %s",
+            WiFi.SSID() == g_standbyRestoreSsid.c_str() ? "done" : "superseded", WiFi.SSID().c_str());
+    clearStandbyRestore();
+    return;
+  }
+  const wifi_mode_t mode = WiFi.getMode();
+  if (mode == WIFI_MODE_NULL || (mode & WIFI_MODE_AP) != 0) {
+    // Switched off or taken over by hotspot while joining: that choice
+    // wins, and the displayed state already matches it.
+    LOG_INF("WIFI", "Standby WiFi restore cancelled, radio state changed (mode=%d)", static_cast<int>(mode));
+    clearStandbyRestore();
+    return;
+  }
+  if (static_cast<int32_t>(millis() - g_standbyRestoreDeadlineMs) < 0) return;  // still joining
+
+  // Bounded window expired: one attempt, no loop. Full teardown so the
+  // icon/tile read off (not "connecting" forever), the CPU idle
+  // downclock is allowed again, and the page-turner BLE lifecycle --
+  // which only runs with WiFi off -- can restart.
+  LOG_ERR("WIFI", "Standby WiFi restore of %s timed out, WiFi off", g_standbyRestoreSsid.c_str());
+  WiFi.disconnect(false);
+  delay(30);
+  WiFi.mode(WIFI_OFF);
+#if !defined(SIMULATOR)
+  esp_wifi_deinit();
+#endif
+  clearStandbyRestore();
 }
 
 }  // namespace NetworkStartup

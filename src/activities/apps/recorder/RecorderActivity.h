@@ -23,6 +23,7 @@ class RecorderActivity final : public Activity {
   ButtonNavigator buttonNavigator;
   bool autoRecordPending = false;
   int selected = 0;
+  bool listFace = false;  // v3.30 disc top toggles 錄音清單/錄音畫面
   int scrollTop = 0;
   std::string notice;
   unsigned long noticeUntil = 0;
@@ -33,6 +34,7 @@ class RecorderActivity final : public Activity {
 
   void showNotice(std::string text);
   void toggleRecording();
+  void handleCenterButton();  // v3.33 state dispatch: preview/recording/idle
   void togglePlaySelected();
   void openRename();
   void deleteSelected();

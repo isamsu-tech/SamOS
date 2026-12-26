@@ -15,6 +15,10 @@ class ConfirmationActivity : public Activity {
   std::string heading;
   std::string body;
   BodyPlacement bodyPlacement;
+  // File/book deletion (v3.12): the dialog shows a single 確認 option, no
+  // 取消 button. Back / tap-outside still dismisses as cancelled (loop()),
+  // so there is always an escape that deletes nothing.
+  bool confirmOnly;
 
   static constexpr int MARGIN = 20;
   static constexpr int SPACING = 30;
@@ -30,7 +34,8 @@ class ConfirmationActivity : public Activity {
 
  public:
   ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& heading,
-                       const std::string& body, BodyPlacement bodyPlacement = BodyPlacement::Page);
+                       const std::string& body, BodyPlacement bodyPlacement = BodyPlacement::Page,
+                       bool confirmOnly = false);
 
   void onEnter() override;
   void loop() override;

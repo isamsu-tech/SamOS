@@ -15,6 +15,10 @@ class TxtToHtml {
     bool (*map)(void*, uint32_t source, uint32_t visible, uint8_t sourceWidth, uint8_t visibleStep) = nullptr;
     uint32_t (*chapterOffset)(void*) = nullptr;
     bool (*nextChapter)(void*) = nullptr;
+    // Absolute source offset of the first byte the reader yields (chapter
+    // spine range conversion). Chapter-anchor offsets and map records stay
+    // in absolute source coordinates; 0 for a whole-book conversion.
+    uint32_t sourceStart = 0;
   };
 
   static const char* cacheVersionTag(std::string_view filename);

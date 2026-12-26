@@ -9,7 +9,11 @@
 #include "ChapterJumpBar.h"
 #include "MappedInputManager.h"
 #include "components/UITheme.h"
+#include "components/UIScale.h"
 #include "fontIds.h"
+#ifdef SAMOS_PRODUCT
+#include "sam/SamUiFont.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -119,6 +123,11 @@ bool XtcReaderChapterSelectionActivity::handleButtons() {
 }
 
 void XtcReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
+#ifdef SAMOS_PRODUCT
+  // v3.52: chapter rows at the reader-menu size, same binding as the
+  // EPUB chapter list; restored at the end of buildScreen.
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, sam::SAM_MENU_FONT_ID);
+#endif
   const auto& metrics = UITheme::getInstance().getMetrics();
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   // Content: the safe area minus the header band drawChrome paints the title in.
@@ -129,10 +138,16 @@ void XtcReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   if (!xtc) {
+#ifdef SAMOS_PRODUCT
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(false).bodyFontId);
+#endif
     return;
   }
   if (rowItems.empty()) {
     screen.centeredText(tr(STR_NO_CHAPTERS), screen.theme().bodyText);
+#ifdef SAMOS_PRODUCT
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(false).bodyFontId);
+#endif
     return;
   }
 
@@ -159,8 +174,15 @@ void XtcReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
     const int maxTop = total - nav.pageRowsFor(total);
     nav.top = jumpAnchor < maxTop ? jumpAnchor : (maxTop > 0 ? maxTop : 0);
   }
+#ifdef SAMOS_PRODUCT
+  props.labelText = screen.theme().bodyText;
+  props.labelText.maxLines = 1;
+#endif
   syncListViewport(screen, props);
   screen.list(props);
+#ifdef SAMOS_PRODUCT
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(false).bodyFontId);
+#endif
 }
 
 void XtcReaderChapterSelectionActivity::drawChrome() {
@@ -168,8 +190,16 @@ void XtcReaderChapterSelectionActivity::drawChrome() {
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
 
   // Centered title in the header band the content margin reserves.
-  const int titleWidth = renderer.getTextWidth(UI_12_FONT_ID, tr(STR_SELECT_CHAPTER), EpdFontFamily::BOLD);
+#ifdef SAMOS_PRODUCT
+  // v3.52: header title at the same menu size as the chapter rows.
+  const int titleFontId = sam::SAM_MENU_FONT_ID;
+  const auto titleStyle = EpdFontFamily::REGULAR;
+#else
+  const int titleFontId = UI_12_FONT_ID;
+  const auto titleStyle = EpdFontFamily::BOLD;
+#endif
+  const int titleWidth = renderer.getTextWidth(titleFontId, tr(STR_SELECT_CHAPTER), titleStyle);
   const int titleX = safe.x + (safe.width - titleWidth) / 2;
-  const int titleY = safe.y + metrics.topPadding + (metrics.headerHeight - renderer.getLineHeight(UI_12_FONT_ID)) / 2;
-  renderer.drawText(UI_12_FONT_ID, titleX, titleY, tr(STR_SELECT_CHAPTER), true, EpdFontFamily::BOLD);
+  const int titleY = safe.y + metrics.topPadding + (metrics.headerHeight - renderer.getLineHeight(titleFontId)) / 2;
+  renderer.drawText(titleFontId, titleX, titleY, tr(STR_SELECT_CHAPTER), true, titleStyle);
 }

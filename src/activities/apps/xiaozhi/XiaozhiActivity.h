@@ -30,6 +30,7 @@ class XiaozhiActivity final : public Activity {
   bool audioBusy_ = false;       // SamAudio recording owns the mic
   bool talkArmed_ = false;       // entry key/touch released at least once
   bool talkHeld_ = false;
+  uint32_t talkReleaseSinceMs_ = 0;  // release hangover start, 0 = held
   uint32_t lastRenderCheckMs_ = 0;
   // Conversation paging: the panel shows one page of wrapped lines; the
   // full text is always reachable (tap panel top/bottom, swipe, or the
@@ -43,12 +44,18 @@ class XiaozhiActivity final : public Activity {
   std::vector<std::pair<std::string, std::string>> history_;
   std::string prevUser_;
   std::string prevAssistant_;
+  uint32_t prevTurnSeq_ = 0;
+  // Typed text the client could not queue yet (worker restarting
+  // after standby); loop() retries until it is queued.
+  std::string unsentText_;
   int pageLines_ = 1;
 
   Rect statusCardRect() const;
   Rect panelRect() const;
   Rect talkButtonRect() const;
+  Rect textButtonRect() const;
   void openWifiPicker();
+  void openTextInput();
   void scrollPage(int dir);  // -1: previous page, +1: next page
   std::string statusText(const sam::xiaozhi::Snapshot& snap) const;
   std::string errorText(const sam::xiaozhi::Snapshot& snap) const;

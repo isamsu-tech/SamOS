@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -21,6 +22,11 @@ struct WifiNetworkInfo {
   bool isEncrypted;
   bool hasSavedPassword;             // Whether we have saved credentials for this network
   bool isHiddenPlaceholder = false;  // Synthetic "Add hidden network..." list entry
+  // Strongest AP seen for this SSID in the scan that produced the entry.
+  // Connecting with these lets WiFi.begin() associate directly instead
+  // of scanning channels for the SSID again. Zero = unknown.
+  std::array<uint8_t, 6> bssid{};
+  int32_t channel = 0;
 };
 
 // WiFi selection states
@@ -69,6 +75,13 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   // Selected network for connection
   std::string selectedSSID;
   bool selectedRequiresPassword = false;
+  // AP to associate with directly (from the stored credential or the
+  // scan entry just picked); zero channel/BSSID = unknown, join by SSID
+  // scan instead. directApAttempt mirrors whether the in-flight attempt
+  // used them, so a failure can tell stale AP info from a bad password.
+  std::array<uint8_t, 6> selectedBssid{};
+  int32_t selectedChannel = 0;
+  bool directApAttempt = false;
 
   // Connection result
   std::string connectedIP;
@@ -99,10 +112,28 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   int savePromptSelection = 0;
   int forgetPromptSelection = 0;
 
-  // Connection timeout
+  // Connection timeout. The auto budget covers scan + association + DHCP
+  // (WL_CONNECTED means an IP was obtained); 7 s was short enough that a
+  // slow-DHCP join got killed mid-flight and fell into a full rescan plus
+  // the network list, making the whole join far longer (SamOS v3.6). An
+  // absent AP or wrong password still fails early via WL_NO_SSID_AVAIL /
+  // WL_CONNECT_FAILED, so the longer budget only waits on a join that is
+  // actually progressing.
   static constexpr unsigned long CONNECTION_TIMEOUT_MS = 15000;
-  static constexpr unsigned long AUTO_CONNECTION_TIMEOUT_MS = 7000;
+  static constexpr unsigned long AUTO_CONNECTION_TIMEOUT_MS = 10000;
+  // A direct BSSID/channel attempt either associates quickly or the AP
+  // info is stale (AP moved channel / was replaced): give it 5 s, then
+  // fall back to one SSID-only fast-scan attempt for the same network
+  // instead of burning the whole auto budget before recovering. If the
+  // station has already associated and only DHCP is slow, the attempt
+  // keeps the full budget above (checked in checkConnectionStatus()).
+  static constexpr unsigned long DIRECT_CONNECTION_TIMEOUT_MS = 5000;
   unsigned long connectionStartTime = 0;
+  // Measurement stamps for the [WIFI] timing logs: activity entry and
+  // the current scan, so a slow join can be split into setup / scan /
+  // association+DHCP from the serial log alone.
+  unsigned long enterTime = 0;
+  unsigned long scanStartTime = 0;
 
   // The UiAppHost app hosts the network list and the save/forget prompts
   // (themed rows and dialogs, touch routing). Connecting/scanning share the
@@ -138,9 +169,15 @@ class WifiSelectionActivity final : public Activity, private UiAppHost {
   void promptPasswordEntry();
   void attemptConnection();
   void checkConnectionStatus();
-  bool tryAutoConnectCredential(const WifiCredential& cred);
+  // apBssid/apChannel: fresh AP info from a scan, overriding the
+  // credential's stored hint when given.
+  bool tryAutoConnectCredential(const WifiCredential& cred, const std::array<uint8_t, 6>* apBssid = nullptr,
+                                int32_t apChannel = 0);
   bool tryNextSavedNetworkFromScan();
-  void handleAutoConnectFailure();
+  // staleApRetryable: the failure mode (no such AP / timeout) could be
+  // stale BSSID/channel info, so one SSID-only retry is worthwhile.
+  // Auth failure is not retryable -- same credentials would fail again.
+  void handleAutoConnectFailure(bool staleApRetryable);
   void showNetworkListFromAutoConnect();
   bool hasAttemptedAutoSsid(const std::string& ssid) const;
   static std::string getSignalStrengthIndicator(int32_t rssi);

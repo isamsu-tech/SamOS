@@ -2,7 +2,9 @@
 #include <ArduinoJson.h>
 #include <PersistableStore.h>
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -10,6 +12,17 @@
 struct WifiCredential {
   std::string ssid;
   std::string password;  // Plaintext in memory; obfuscated with hardware key on disk
+  // Last AP this network was actually joined through, recorded on every
+  // verified join. Lets the next auto-connect (e.g. WebDAV sync) call
+  // WiFi.begin(ssid, password, channel, bssid) and associate directly
+  // instead of scanning channels for the SSID first. All-zero bssid /
+  // channel 0 = unknown (never joined, or a wifi.json written before
+  // these fields existed); the caller then falls back to a fast scan
+  // and records what it joined. Stale values (AP moved channel, mesh
+  // node replaced) are handled by the caller's one SSID-only retry.
+  std::array<uint8_t, 6> bssid{};
+  uint8_t channel = 0;
+  bool hasApInfo() const { return channel != 0 && bssid != std::array<uint8_t, 6>{}; }
 };
 
 struct WifiCredentialSummary {
@@ -58,9 +71,20 @@ class WifiCredentialStore : public PersistableStore<WifiCredentialStore> {
   // Credential management
   bool addCredential(const std::string& ssid, const std::string& password);
   // Persist a just-verified join atomically: credential + lastConnectedSsid
-  // in a single save, so no intermediate file ever names a last network
-  // whose password was not stored yet. Empty password = open network.
-  bool recordConnected(const std::string& ssid, const std::string& password);
+  // (+ the AP's BSSID/channel, when known) in a single save, so no
+  // intermediate file ever names a last network whose password was not
+  // stored yet. Empty password = open network. When the stored record
+  // already matches exactly, the SD write is skipped -- re-joining the
+  // same AP (the common sync case) used to rewrite wifi.json on every
+  // join, delaying whatever the join was for.
+  bool recordConnected(const std::string& ssid, const std::string& password,
+                       const std::array<uint8_t, 6>& bssid = {}, uint8_t channel = 0);
+  // True when recordConnected(ssid, password, bssid, channel) would be a
+  // no-op, so callers can skip taking the render/SD lock for it. A zero
+  // bssid/channel argument means "AP unknown": it matches any stored AP
+  // info (recordConnected preserves it in that case).
+  bool isRecordCurrent(const std::string& ssid, const std::string& password, const std::array<uint8_t, 6>& bssid,
+                       uint8_t channel) const;
   bool removeCredential(const std::string& ssid);
   std::optional<WifiCredential> findCredential(const std::string& ssid) const;
   std::optional<WifiCredential> getCredentialAt(size_t index) const;

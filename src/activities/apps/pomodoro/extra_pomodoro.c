@@ -9,6 +9,7 @@ struct extra_pomodoro {
     void *user;
     extra_pomo_state_t state;
     extra_pomo_state_t paused_from;
+    extra_pomo_state_t idle_phase; /* IDLE 時選定的下一階段，預設 FOCUS */
     int64_t phase_end_ms;
     int64_t paused_remaining_ms;
     uint32_t completed_cycles;
@@ -16,10 +17,14 @@ struct extra_pomodoro {
 
 static uint32_t clamp_u(uint32_t v,uint32_t lo,uint32_t hi){ return v<lo?lo:(v>hi?hi:v); }
 static extra_pomo_config_t sanitize(extra_pomo_config_t c){
-    c.focus_sec=clamp_u(c.focus_sec,60,4*3600);
-    c.short_break_sec=clamp_u(c.short_break_sec,30,3600);
-    c.long_break_sec=clamp_u(c.long_break_sec,60,2*3600);
-    c.cycles_before_long=clamp_u(c.cycles_before_long,1,12);
+    /* 上限與 UI 可輸入最大值一致（見 extra_pomodoro.h 範圍常數）：
+     * 長休息上限曾是 2*3600=120 分，UI 設 121..180 分會被默默夾成
+     * 120 分運行、畫面卻顯示設定值。短休息下限 30 秒是秒級引擎
+     * 範圍，UI 最小 1 分鐘在其內，不會被夾。 */
+    c.focus_sec=clamp_u(c.focus_sec,60,EXTRA_POMO_FOCUS_MINUTES_MAX*60);
+    c.short_break_sec=clamp_u(c.short_break_sec,30,EXTRA_POMO_SHORT_MINUTES_MAX*60);
+    c.long_break_sec=clamp_u(c.long_break_sec,60,EXTRA_POMO_LONG_MINUTES_MAX*60);
+    c.cycles_before_long=clamp_u(c.cycles_before_long,EXTRA_POMO_CYCLES_MIN,EXTRA_POMO_CYCLES_MAX);
     if(c.alert_mode<EXTRA_POMO_ALERT_VIBRATE||c.alert_mode>EXTRA_POMO_ALERT_BOTH)
         c.alert_mode=EXTRA_POMO_ALERT_VIBRATE;
     return c;
@@ -33,7 +38,7 @@ extra_pomodoro_t *extra_pomo_create(const extra_pomo_config_t *config,
     extra_pomodoro_t *p=calloc(1,sizeof(*p));
     if(!p) return NULL;
     p->cfg=sanitize(config?*config:extra_pomo_default_config());
-    p->cb=cb; p->user=user; p->state=EXTRA_POMO_IDLE;
+    p->cb=cb; p->user=user; p->state=EXTRA_POMO_IDLE; p->idle_phase=EXTRA_POMO_FOCUS;
     return p;
 }
 void extra_pomo_destroy(extra_pomodoro_t *p){ free(p); }
@@ -67,7 +72,7 @@ static void begin_phase(extra_pomodoro_t *p,extra_pomo_state_t s,int64_t now_ms)
 void extra_pomo_start(extra_pomodoro_t *p,int64_t now_ms){
     if(!p||(p->state!=EXTRA_POMO_IDLE&&p->state!=EXTRA_POMO_DONE)) return;
     p->completed_cycles=0;
-    begin_phase(p,EXTRA_POMO_FOCUS,now_ms);
+    begin_phase(p,p->idle_phase,now_ms);
 }
 void extra_pomo_pause(extra_pomodoro_t *p,int64_t now_ms){
     if(!p||(p->state!=EXTRA_POMO_FOCUS&&p->state!=EXTRA_POMO_SHORT_BREAK&&
@@ -85,7 +90,15 @@ void extra_pomo_resume(extra_pomodoro_t *p,int64_t now_ms){
 }
 void extra_pomo_reset(extra_pomodoro_t *p){
     if(!p) return;
+    /* 重設回到目前階段的待開始狀態（DONE 回 FOCUS），UI 切換不被打亂。 */
+    extra_pomo_state_t cur=extra_pomo_current_phase(p);
+    p->idle_phase=(cur==EXTRA_POMO_SHORT_BREAK||cur==EXTRA_POMO_LONG_BREAK)?cur:EXTRA_POMO_FOCUS;
     p->state=EXTRA_POMO_IDLE; p->completed_cycles=0; p->paused_remaining_ms=0;
+}
+void extra_pomo_set_idle_phase(extra_pomodoro_t *p,extra_pomo_state_t phase){
+    if(!p||(p->state!=EXTRA_POMO_IDLE&&p->state!=EXTRA_POMO_DONE)) return;
+    if(phase!=EXTRA_POMO_FOCUS&&phase!=EXTRA_POMO_SHORT_BREAK&&phase!=EXTRA_POMO_LONG_BREAK) return;
+    p->idle_phase=phase; p->state=EXTRA_POMO_IDLE; p->completed_cycles=0;
 }
 /* 階段結束（自然到期或 skip）-> 下一階段。finished 決定是否發提醒。 */
 static void advance(extra_pomodoro_t *p,int64_t now_ms,bool finished){
@@ -124,7 +137,10 @@ extra_pomo_state_t extra_pomo_state(const extra_pomodoro_t *p){
 }
 extra_pomo_state_t extra_pomo_current_phase(const extra_pomodoro_t *p){
     if(!p) return EXTRA_POMO_IDLE;
-    return p->state==EXTRA_POMO_PAUSED?p->paused_from:p->state;
+    if(p->state==EXTRA_POMO_PAUSED) return p->paused_from;
+    if(p->state==EXTRA_POMO_IDLE) return p->idle_phase;
+    if(p->state==EXTRA_POMO_DONE) return EXTRA_POMO_FOCUS;
+    return p->state;
 }
 uint32_t extra_pomo_remaining_sec(const extra_pomodoro_t *p,int64_t now_ms){
     if(!p) return 0;
@@ -132,7 +148,7 @@ uint32_t extra_pomo_remaining_sec(const extra_pomodoro_t *p,int64_t now_ms){
     if(p->state==EXTRA_POMO_PAUSED) ms=p->paused_remaining_ms;
     else if(p->state==EXTRA_POMO_FOCUS||p->state==EXTRA_POMO_SHORT_BREAK||
             p->state==EXTRA_POMO_LONG_BREAK) ms=p->phase_end_ms-now_ms;
-    else if(p->state==EXTRA_POMO_IDLE) return p->cfg.focus_sec;
+    else if(p->state==EXTRA_POMO_IDLE) return phase_sec(p,p->idle_phase);
     else return 0;
     if(ms<=0) return 0;
     return (uint32_t)((ms+999)/1000); /* 向上取整，顯示 25:00 起跳 */

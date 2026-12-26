@@ -250,7 +250,7 @@ bool WallpaperFace::renderNative(GfxRenderer& renderer, const Rect& viewport) {
 void WallpaperFace::render(GfxRenderer& renderer, const Rect& viewport) {
   if (!hasPicture_) {
 #ifdef SAMOS_PRODUCT
-    // No picture chosen yet: the SamOS default standby picture (skiing cat).
+    // No picture chosen yet: the SamOS default standby picture (cats on a clothesline).
     SamDefaultImage::drawStandby(renderer, viewport);
     drawCorner(renderer, viewport, false);
     sam::barcode::drawOverlay(renderer, viewport, SETTINGS.samBarcodeText);

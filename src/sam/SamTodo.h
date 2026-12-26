@@ -45,6 +45,11 @@ class SamTodo {
   // Trims surrounding whitespace; returns false when empty or full.
   // Caller saves.
   bool add(const std::string& text, uint32_t nowUnixValue);
+  // Replaces one item's text (trimmed/capped like add()); done state
+  // and both timestamps are preserved, so the on-disk format and the
+  // item's tab do not change. False when out of range or the cleaned
+  // text is empty. Caller saves.
+  bool setTextAt(size_t index, const std::string& text);
   // Flips done state, stamping/clearing doneUnix. Caller saves.
   bool toggleAt(size_t index, uint32_t nowUnixValue);
   bool setDoneAt(size_t index, bool done, uint32_t nowUnixValue);

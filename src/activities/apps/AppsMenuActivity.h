@@ -45,18 +45,13 @@ class AppsMenuActivity final : public UiListActivity {
   void openSelected();
   void drawIconGrid(const Rect& rect, int visibleCount, bool showSelection) const;
 #ifdef SAMOS_PRODUCT
-  // SamOS ten-grid (apps-mockup.png, 3+3+3+1) with a placeholder notice band.
-  char samNotice[96]{};
-  unsigned long samNoticeUntil = 0;
-  bool samNoticeShown = false;
+  // SamOS two-column card grid (apps-mockup-v2.png): 12 apps in catalog
+  // order, hidden apps reflow in visible-index space.
   bool samFullRender = true;
   int samRenderedSelected = -1;
   bool samRenderedShowFocus = false;
   Rect samCellRect(int index) const;
-  Rect samNoticeRect() const;
   void drawSamCell(int index, bool focused) const;
-  void drawSamNotice() const;
-  void samShowNotice(const char* text);
 #endif
 
   // Allocated once on entry and reused for every repaint. The app catalog is

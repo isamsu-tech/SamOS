@@ -12,7 +12,9 @@
 #include "components/UITheme.h"
 #ifdef SAMOS_PRODUCT
 #include "ZhConvert.h"
+#include "components/UIScale.h"
 #include "sam/SamData.h"
+#include "sam/SamUiFont.h"
 #endif
 #include "components/themes/lyra/LyraTheme.h"
 
@@ -47,6 +49,33 @@ void EpubReaderMenuActivity::buildMenuRowItems() {
 void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks) {
   items.clear();
   items.reserve(MAX_MENU_ITEMS);
+#ifdef SAMOS_PRODUCT
+  // v3.7 user-specified reader menu (音樂 added v3.12 between 自動翻頁
+  // and 書籤; 觸控區 / 自訂狀態列 added v3.49 before 刪除圖書緩存):
+  // exactly these 16 rows, in this order. Screenshot / QR
+  // page / go-home were removed from the menu (the actions themselves
+  // stay for other entry points); footnotes and
+  // frontlight no longer take a row either. Bookmarks always shows, even
+  // with none saved yet, so the list never changes shape.
+  (void)hasFootnotes;
+  (void)hasBookmarks;
+  items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
+  items.push_back({MenuAction::GO_TO_PERCENT, StrId::STR_GO_TO_PERCENT});
+  items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
+  items.push_back({MenuAction::WEBDAV_SYNC, StrId::STR_SAM_WEBDAV_SYNC_MENU});
+  items.push_back({MenuAction::NIGHT_MODE, StrId::STR_NIGHT_MODE});
+  items.push_back({MenuAction::ZH_CONVERT, StrId::STR_SAM_ZH_CONVERT});
+  items.push_back({MenuAction::VERTICAL_TEXT, StrId::STR_SAM_READING_DIRECTION});
+  items.push_back({MenuAction::ROTATE_SCREEN, StrId::STR_SAM_DISPLAY_DIRECTION});
+  items.push_back({MenuAction::AUTO_PAGE_TURN, StrId::STR_AUTO_TURN_PAGES_PER_MIN});
+  items.push_back({MenuAction::MUSIC, StrId::STR_SAM_MUSIC});
+  items.push_back({MenuAction::BOOKMARKS, StrId::STR_BOOKMARKS});
+  items.push_back({MenuAction::TOGGLE_BOOKMARK, StrId::STR_TOGGLE_BOOKMARK});
+  items.push_back({MenuAction::DICTIONARY, StrId::STR_LOOKUP});
+  items.push_back({MenuAction::TOUCH_ZONES, StrId::STR_SAM_TOUCH_ZONES});
+  items.push_back({MenuAction::CUSTOMISE_STATUS_BAR, StrId::STR_CUSTOMISE_STATUS_BAR});
+  items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
+#else
   items.push_back({MenuAction::SELECT_CHAPTER, StrId::STR_SELECT_CHAPTER});
   if (hasFootnotes) {
     items.push_back({MenuAction::FOOTNOTES, StrId::STR_FOOTNOTES});
@@ -60,21 +89,16 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, bool h
     items.push_back({MenuAction::FRONTLIGHT, StrId::STR_FRONTLIGHT});
   }
   items.push_back({MenuAction::DICTIONARY, StrId::STR_LOOKUP});
-#ifdef SAMOS_PRODUCT
-  items.push_back({MenuAction::ZH_CONVERT, StrId::STR_SAM_ZH_CONVERT});
-  items.push_back({MenuAction::VERTICAL_TEXT, StrId::STR_SAM_READING_DIRECTION});
-#endif
   items.push_back({MenuAction::ROTATE_SCREEN, StrId::STR_ORIENTATION});
   items.push_back({MenuAction::AUTO_PAGE_TURN, StrId::STR_AUTO_TURN_PAGES_PER_MIN});
   items.push_back({MenuAction::GO_TO_PERCENT, StrId::STR_GO_TO_PERCENT});
   items.push_back({MenuAction::SCREENSHOT, StrId::STR_SCREENSHOT_BUTTON});
   items.push_back({MenuAction::DISPLAY_QR, StrId::STR_DISPLAY_QR});
   items.push_back({MenuAction::GO_HOME, StrId::STR_GO_HOME_BUTTON});
-#ifndef SAMOS_PRODUCT
   items.push_back({MenuAction::SYNC, StrId::STR_SYNC_PROGRESS});
-#endif
   items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
   items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
+#endif
 }
 
 void EpubReaderMenuActivity::closeCancelled() {
@@ -102,7 +126,7 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
 
   const auto selectedAction = menuItems[index].action;
   if (selectedAction == MenuAction::ROTATE_SCREEN) {
-    optionPopup.show(StrId::STR_ORIENTATION, orientationLabels.data(), static_cast<int>(orientationLabels.size()),
+    optionPopup.show(StrId::STR_SAM_DISPLAY_DIRECTION, orientationLabels.data(), static_cast<int>(orientationLabels.size()),
                      pendingOrientation, [this](int idx) {
                        pendingOrientation = idx;
                        // Rotate the menu immediately. Only the renderer turns;
@@ -197,6 +221,17 @@ bool EpubReaderMenuActivity::handleButtons() {
 }
 
 void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
+#ifdef SAMOS_PRODUCT
+  // v3.51: menu text half a step above bodyText (SAM_MENU_FONT_ID,
+  // bound by sam::applyUiFont() per 系統字型/字號: 12pt at 小, 14pt at
+  // 中/正常/大, 16pt at 較大/特大). Rebind this screen's FONT_BODY slot
+  // so bodyText (progress line, label, value) draws at the menu size;
+  // restored at the end of buildScreen so the shared theme tokens --
+  // refreshed from the body line height before every render -- never
+  // derive from the menu size. Drawing is immediate-mode, so restoring
+  // after screen.list() cannot affect this frame.
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, sam::SAM_MENU_FONT_ID);
+#endif
   const auto& metrics = uiThemeMetrics(true);
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   // Content: the safe area minus the header band GUI.drawHeader paints.
@@ -214,7 +249,7 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   progressLine += std::string(tr(STR_BOOK_PREFIX)) + std::to_string(bookProgressPercent) + "%";
   const fui::Rect band = screen.takeTop(static_cast<int16_t>(metrics.tabBarHeight));
   const int16_t pad = screen.theme().headerSidePadding;
-  screen.target().text(band.inset(fui::Insets{0, pad, 0, pad}), progressLine.c_str(), screen.theme().smallText);
+  screen.target().text(band.inset(fui::Insets{0, pad, 0, pad}), progressLine.c_str(), screen.theme().bodyText);
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   // menuRowItems's labels/actionValue were set once in the constructor (see
@@ -249,15 +284,24 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
   props.valueInset = 28;
   props.valueMaxWidth = 0;
   props.textGap = 16;
-  props.valueText = screen.theme().smallText;
+  // v3.50: label + value at bodyText, one tier above the old smallText.
+  // v3.51: bodyText here is the menu font (FONT_BODY slot rebound
+  // above): 14pt at 中/正常/大 instead of the 12pt plateau, 16pt only
+  // at 較大/特大 as before. Row height derives from the label font's
+  // line height + touch padding (resolveListProps, Content policy on
+  // this upstream-style screen), so rows grow with the glyphs and the
+  // 16-row viewport scrolls instead of overlapping; maxLines=1 on both
+  // sides keeps a wrapped second line out of the row.
+  props.valueText = screen.theme().bodyText;
   props.valueText.bold = false;
   props.valueText.maxLines = 1;
-  // Label at the value's font size: both sides of the row read as one unit.
-  // maxLines=2 also marks the style caller-owned (see textStyleUnset).
-  props.labelText = screen.theme().smallText;
-  props.labelText.maxLines = 2;
+  props.labelText = screen.theme().bodyText;
+  props.labelText.maxLines = 1;
   syncListViewport(screen, props);
   screen.list(props);
+#ifdef SAMOS_PRODUCT
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(true).bodyFontId);
+#endif
 }
 
 void EpubReaderMenuActivity::drawChrome() {
@@ -265,9 +309,15 @@ void EpubReaderMenuActivity::drawChrome() {
   const Rect screen = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
 
   // Header via GUI.drawHeader (already FreeInkUI-themed) for the battery
-  // indicator; the rest of the screen renders through the app.
+  // indicator; the rest of the screen renders through the app. v3.52:
+  // the book title at the top draws at the same menu size as the rows
+  // below it (SAM_MENU_FONT_ID), not the smaller uiScale title size.
   const Rect header{screen.x, screen.y + metrics.topPadding, screen.width, metrics.headerHeight};
+#ifdef SAMOS_PRODUCT
+  GUI.drawHeaderWithStyle(renderer, header, title.c_str(), nullptr, true, true, true, sam::SAM_MENU_FONT_ID);
+#else
   GUI.drawHeaderWithStyle(renderer, header, title.c_str(), nullptr, true, true);
+#endif
 }
 
 void EpubReaderMenuActivity::render(RenderLock&&) {

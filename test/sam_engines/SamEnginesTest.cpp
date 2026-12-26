@@ -40,6 +40,34 @@ TEST(SamZhuyin, BufferLexiconAndPaging) {
   EXPECT_FALSE(zhuyin_dictionary_loaded());
 }
 
+TEST(SamZhuyin, UnrenderableCandidatesSortLast) {
+  // 拺 scores highest but the (fake) UI font cannot draw it: it must fall
+  // behind every renderable candidate instead of occupying the front row.
+  const char* tsv = "ㄘㄜˋ\t拺\t100\nㄘㄜˋ\t測\t90\nㄘㄜˋ\t策\t80\n";
+  char* buffer = static_cast<char*>(malloc(strlen(tsv) + 1));
+  memcpy(buffer, tsv, strlen(tsv) + 1);
+  ASSERT_TRUE(zhuyin_load_dictionary_buffer(buffer, strlen(tsv)));
+  zhuyin_set_renderable_check(
+      [](void*, const char* text, size_t len) { return !(len == 3 && memcmp(text, "拺", 3) == 0); }, nullptr);
+  uint8_t codes[24];
+  size_t len = 0;
+  ASSERT_TRUE(zhuyin_parse_text("ㄘㄜˋ", codes, sizeof(codes), &len));
+  auto* result = static_cast<zhuyin_result_t*>(malloc(sizeof(zhuyin_result_t)));
+  ASSERT_NE(result, nullptr);
+  ASSERT_TRUE(zhuyin_candidates(codes, len, 0, result));
+  ASSERT_GE(result->count, 3U);
+  EXPECT_EQ(std::string(result->items[0].text), "測");
+  EXPECT_EQ(std::string(result->items[1].text), "策");
+  size_t boxPos = result->count;
+  for (size_t i = 0; i < result->count; ++i) {
+    if (std::string(result->items[i].text) == "拺") boxPos = i;
+  }
+  EXPECT_GE(boxPos, 2U);
+  free(result);
+  zhuyin_set_renderable_check(nullptr, nullptr);
+  zhuyin_release_dictionary();
+}
+
 TEST(SamZhConvert, BuiltinPhrasesAndMode) {
   char text[] = "头发和干杯，皇后在里面看书";
   zh_convert_utf8_inplace(text, strlen(text), ZH_CONVERT_TO_TRADITIONAL);
@@ -103,5 +131,45 @@ TEST(SamPomodoro, CycleAndAlertModes) {
   extra_pomo_tick(pomo, 400'000);  // focus 2 ends -> all done (total_cycles=2)
   EXPECT_EQ(extra_pomo_state(pomo), EXTRA_POMO_DONE);
   EXPECT_EQ(events.allDone, 1);
+  extra_pomo_destroy(pomo);
+}
+
+TEST(SamPomodoro, UiRangeBoundariesAreNotClampedShort) {
+  // Every value the UI/persistence allows (focus 1-180, short 1-90,
+  // long 1-180 minutes, cycles 1-12) must run at the value set. The
+  // long break used to clamp 121-180 down to 120 minutes silently.
+  extra_pomo_config_t config = extra_pomo_default_config();
+  config.focus_sec = EXTRA_POMO_FOCUS_MINUTES_MAX * 60;
+  config.short_break_sec = EXTRA_POMO_SHORT_MINUTES_MAX * 60;
+  config.long_break_sec = EXTRA_POMO_LONG_MINUTES_MAX * 60;
+  config.cycles_before_long = EXTRA_POMO_CYCLES_MAX;
+  config.total_cycles = EXTRA_POMO_CYCLES_MAX;
+  extra_pomodoro_t* pomo = extra_pomo_create(&config, nullptr, nullptr);
+  ASSERT_NE(pomo, nullptr);
+  const extra_pomo_config_t stored = extra_pomo_get_config(pomo);
+  EXPECT_EQ(stored.focus_sec, 180U * 60U);
+  EXPECT_EQ(stored.short_break_sec, 90U * 60U);
+  EXPECT_EQ(stored.long_break_sec, 180U * 60U);
+  EXPECT_EQ(stored.cycles_before_long, 12U);
+  // Largest enterable long break starts at that value, not 120:00.
+  extra_pomo_set_idle_phase(pomo, EXTRA_POMO_LONG_BREAK);
+  EXPECT_EQ(extra_pomo_remaining_sec(pomo, 0), 180U * 60U);
+  extra_pomo_start(pomo, 0);
+  EXPECT_EQ(extra_pomo_state(pomo), EXTRA_POMO_LONG_BREAK);
+  EXPECT_EQ(extra_pomo_remaining_sec(pomo, 0), 180U * 60U);
+  extra_pomo_destroy(pomo);
+
+  // Minimum enterable values likewise survive.
+  config.focus_sec = EXTRA_POMO_FOCUS_MINUTES_MIN * 60;
+  config.short_break_sec = EXTRA_POMO_SHORT_MINUTES_MIN * 60;
+  config.long_break_sec = EXTRA_POMO_LONG_MINUTES_MIN * 60;
+  config.cycles_before_long = EXTRA_POMO_CYCLES_MIN;
+  pomo = extra_pomo_create(&config, nullptr, nullptr);
+  ASSERT_NE(pomo, nullptr);
+  const extra_pomo_config_t storedMin = extra_pomo_get_config(pomo);
+  EXPECT_EQ(storedMin.focus_sec, 60U);
+  EXPECT_EQ(storedMin.short_break_sec, 60U);
+  EXPECT_EQ(storedMin.long_break_sec, 60U);
+  EXPECT_EQ(storedMin.cycles_before_long, 1U);
   extra_pomo_destroy(pomo);
 }

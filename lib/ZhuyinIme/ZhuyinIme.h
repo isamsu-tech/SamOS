@@ -70,6 +70,19 @@ size_t zhuyin_format(const uint8_t *codes, size_t len, char *out, size_t cap);
  */
 bool zhuyin_candidates(const uint8_t *codes, size_t len, size_t skip, zhuyin_result_t *out);
 
+/* 顯示覆蓋檢查 / Renderability check: the UI registers a callback that
+ * reports whether a candidate's text (not NUL-terminated, len bytes) can
+ * actually be drawn with the current UI font chain. Candidates that fail
+ * (they would render as missing-glyph boxes, e.g. rare characters outside
+ * the UI font subset) sort after every renderable candidate -- before
+ * paging, so they never occupy the front row while a readable candidate
+ * exists on a later page. Relative order inside each group is the usual
+ * consume/whole/exact/tone/score ranking. Passing NULL clears the check
+ * and restores the plain ranking. The callback runs once per matched
+ * entry during zhuyin_candidates(). */
+typedef bool (*zhuyin_renderable_fn)(void *ctx, const char *text, size_t len);
+void zhuyin_set_renderable_check(zhuyin_renderable_fn fn, void *ctx);
+
 /* SD 詞庫：解析 TSV 詞庫（格式見 SamOS 資料包說明）。buffer 所有權
  * 轉移給引擎（須為 malloc/heap_caps 配置，引擎釋放）；失敗回 false
  * 並保持內建表可用。重複載入會先釋放舊詞庫。SamOS 由 Storage HAL

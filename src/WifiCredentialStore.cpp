@@ -5,6 +5,30 @@
 #include <ObfuscationUtils.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+// "aa:bb:cc:dd:ee:ff" <-> bytes. Stored as a string so wifi.json stays
+// human-inspectable; anything malformed parses as unknown AP info.
+std::string formatBssid(const std::array<uint8_t, 6>& bssid) {
+  char buffer[18];
+  snprintf(buffer, sizeof(buffer), "%02x:%02x:%02x:%02x:%02x:%02x", bssid[0], bssid[1], bssid[2], bssid[3], bssid[4],
+           bssid[5]);
+  return buffer;
+}
+
+bool parseBssid(const char* text, std::array<uint8_t, 6>& bssid) {
+  if (!text || std::strlen(text) != 17) return false;
+  unsigned values[6];
+  if (sscanf(text, "%02x:%02x:%02x:%02x:%02x:%02x", &values[0], &values[1], &values[2], &values[3], &values[4],
+             &values[5]) != 6) {
+    return false;
+  }
+  for (size_t i = 0; i < bssid.size(); i++) bssid[i] = static_cast<uint8_t>(values[i]);
+  return bssid != std::array<uint8_t, 6>{};
+}
+}  // namespace
 
 void WifiCredentialStore::toJson(JsonDocument& doc) const {
   std::lock_guard<std::mutex> lock(credentialMutex);
@@ -20,6 +44,12 @@ void WifiCredentialStore::toJson(JsonDocument& doc) const {
     // instead of silently trying a different password.
     obj["password_len"] = cred.password.size();
     obj["password_crc32"] = credential_integrity::crc32(cred.password);
+    // Optional AP hint for direct association; omitted when unknown so
+    // older firmware reading this file sees the shape it expects.
+    if (cred.hasApInfo()) {
+      obj["bssid"] = formatBssid(cred.bssid);
+      obj["channel"] = cred.channel;
+    }
   }
 }
 
@@ -96,6 +126,13 @@ bool WifiCredentialStore::fromJson(JsonVariantConst doc) {
       needsResave = true;
       continue;
     }
+    // Optional AP hint; absent in wifi.json files written before it
+    // existed, and malformed values just mean "unknown" (fast-scan
+    // fallback), never a reason to drop the credential.
+    const int channel = obj["channel"] | 0;
+    if (channel >= 1 && channel <= 14 && parseBssid(obj["bssid"] | "", cred.bssid)) {
+      cred.channel = static_cast<uint8_t>(channel);
+    }
     credentials.push_back(cred);
   }
 
@@ -118,18 +155,39 @@ void WifiCredentialStore::ensureLoaded() {
   if (!loadFromFile()) loaded.store(true);
 }
 
-bool WifiCredentialStore::recordConnected(const std::string& ssid, const std::string& password) {
+bool WifiCredentialStore::isRecordCurrent(const std::string& ssid, const std::string& password,
+                                          const std::array<uint8_t, 6>& bssid, const uint8_t channel) const {
+  std::lock_guard<std::mutex> lock(credentialMutex);
+  if (lastConnectedSsid != ssid) return false;
+  const auto cred = find_if(credentials.begin(), credentials.end(),
+                            [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
+  if (cred == credentials.end() || cred->password != password) return false;
+  // Unknown AP argument preserves whatever is stored, so it is current.
+  if (channel == 0 || bssid == std::array<uint8_t, 6>{}) return true;
+  return cred->channel == channel && cred->bssid == bssid;
+}
+
+bool WifiCredentialStore::recordConnected(const std::string& ssid, const std::string& password,
+                                          const std::array<uint8_t, 6>& bssid, const uint8_t channel) {
   if (ssid.empty() || !credential_integrity::isPasswordLengthValid(password.size())) {
     LOG_ERR("WCS", "Cannot record connected network %s", ssid.c_str());
     return false;
   }
   ensureLoaded();
+  if (isRecordCurrent(ssid, password, bssid, channel)) {
+    LOG_DBG("WCS", "Connected WiFi %s already recorded; skipping wifi.json rewrite", ssid.c_str());
+    return true;
+  }
   {
     std::lock_guard<std::mutex> lock(credentialMutex);
     const auto cred = find_if(credentials.begin(), credentials.end(),
                               [&ssid](const WifiCredential& cred) { return cred.ssid == ssid; });
     if (cred != credentials.end()) {
       cred->password = password;
+      if (channel != 0 && bssid != std::array<uint8_t, 6>{}) {
+        cred->bssid = bssid;
+        cred->channel = channel;
+      }
     } else {
       if (credentials.size() >= MAX_NETWORKS) {
         // Keep the just-joined network usable for auto-reconnect: evict the
@@ -139,7 +197,12 @@ bool WifiCredentialStore::recordConnected(const std::string& ssid, const std::st
         if (evict == credentials.end()) return false;
         credentials.erase(evict);
       }
-      credentials.push_back({ssid, password});
+      WifiCredential fresh;
+      fresh.ssid = ssid;
+      fresh.password = password;
+      fresh.bssid = bssid;
+      fresh.channel = channel;
+      credentials.push_back(fresh);
     }
     lastConnectedSsid = ssid;
     loaded.store(true);

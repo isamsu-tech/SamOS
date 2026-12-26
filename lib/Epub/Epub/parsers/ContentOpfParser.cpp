@@ -229,6 +229,13 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
 
     if (isCover) {
       self->coverItemId = coverItemId;
+      // Some producers put the image path itself in content= instead of a
+      // manifest id. Keep it as a fallback candidate; if an item really has
+      // this id, the manifest pass sets coverItemHref and wins.
+      if (FsHelpers::hasJpgExtension(coverItemId) || FsHelpers::hasPngExtension(coverItemId)) {
+        self->metaCoverDirectHref =
+            FsHelpers::normalisePath(FsHelpers::decodeUriEscapes(self->baseContentPath + coverItemId));
+      }
     }
     return;
   }
@@ -265,14 +272,20 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
       serialization::writeString(self->tempItemStore, href);
     }
 
+    if (!self->wantedItemId.empty() && itemId == self->wantedItemId && self->wantedItemHref.empty()) {
+      self->wantedItemHref = href;
+    }
+
     if (itemId == self->coverItemId) {
       // Some EPUBs set meta name="cover" to an XHTML wrapper item.
       // Only treat it as a cover image when the manifest media-type is image/*.
       if (startsWithImageMediaType(mediaType)) {
         self->coverItemHref = href;
       } else {
-        LOG_DBG("COF", "Ignoring meta cover item '%s' with non-image media type: %s", itemId.c_str(),
-                mediaType.c_str());
+        // Wrapper page: keep it so Epub can take its first image, instead of
+        // dropping the only cover declaration the book made.
+        self->metaCoverPageHref = href;
+        LOG_DBG("COF", "Meta cover item '%s' is a wrapper page (%s)", itemId.c_str(), mediaType.c_str());
       }
     }
 
@@ -309,61 +322,62 @@ void XMLCALL ContentOpfParser::startElement(void* userData, const XML_Char* name
   }
 
   // NOTE: This relies on spine appearing after item manifest (which is pretty safe as it's part of the EPUB spec)
-  // Only run the spine parsing if there's a cache to add it to
-  if (self->cache) {
-    if (self->state == IN_SPINE && xmlLocalNameEquals(name, "itemref")) {
-      for (int i = 0; atts[i]; i += 2) {
-        if (strcmp(atts[i], "idref") == 0) {
-          const std::string idref = atts[i + 1];
-          std::string href;
-          bool found = false;
+  if (self->state == IN_SPINE && xmlLocalNameEquals(name, "itemref")) {
+    for (int i = 0; atts[i]; i += 2) {
+      if (strcmp(atts[i], "idref") == 0) {
+        const std::string idref = atts[i + 1];
+        if (self->firstSpineIdref.empty()) self->firstSpineIdref = idref;
+        // Spine entries are only written when building the metadata cache;
+        // without one the idref above is all the cover fallback needs.
+        if (!self->cache) break;
+        std::string href;
+        bool found = false;
 
-          if (self->useItemIndex) {
-            // Fast path: binary search
-            uint32_t targetHash = fnvHash(idref);
-            uint16_t targetLen = static_cast<uint16_t>(idref.size());
+        if (self->useItemIndex) {
+          // Fast path: binary search
+          uint32_t targetHash = fnvHash(idref);
+          uint16_t targetLen = static_cast<uint16_t>(idref.size());
 
-            auto it = std::lower_bound(self->itemIndex.begin(), self->itemIndex.end(),
-                                       ItemIndexEntry{targetHash, targetLen, 0},
-                                       [](const ItemIndexEntry& a, const ItemIndexEntry& b) {
-                                         return a.idHash < b.idHash || (a.idHash == b.idHash && a.idLen < b.idLen);
-                                       });
+          auto it = std::lower_bound(self->itemIndex.begin(), self->itemIndex.end(),
+                                     ItemIndexEntry{targetHash, targetLen, 0},
+                                     [](const ItemIndexEntry& a, const ItemIndexEntry& b) {
+                                       return a.idHash < b.idHash || (a.idHash == b.idHash && a.idLen < b.idLen);
+                                     });
 
-            // Check for match (may need to check a few due to hash collisions)
-            while (it != self->itemIndex.end() && it->idHash == targetHash) {
-              if (!self->tempItemStore.seek(it->fileOffset)) break;
-              std::string itemId;
-              if (!serialization::readString(self->tempItemStore, itemId, serialization::MAX_TEXT_BYTES)) break;
-              if (itemId == idref) {
-                found = serialization::readString(self->tempItemStore, href, serialization::MAX_PATH_BYTES);
-                break;
-              }
-              ++it;
-            }
-          } else {
-            // Fallback linear scan, only reached when the index is empty (no manifest
-            // items). The fast binary-search path above is used for all real manifests.
-            self->tempItemStore.seek(0);
+          // Check for match (may need to check a few due to hash collisions)
+          while (it != self->itemIndex.end() && it->idHash == targetHash) {
+            if (!self->tempItemStore.seek(it->fileOffset)) break;
             std::string itemId;
-            while (self->tempItemStore.available()) {
-              if (!serialization::readString(self->tempItemStore, itemId, serialization::MAX_TEXT_BYTES) ||
-                  !serialization::readString(self->tempItemStore, href, serialization::MAX_PATH_BYTES)) {
-                break;
-              }
-              if (itemId == idref) {
-                found = true;
-                break;
-              }
+            if (!serialization::readString(self->tempItemStore, itemId, serialization::MAX_TEXT_BYTES)) break;
+            if (itemId == idref) {
+              found = serialization::readString(self->tempItemStore, href, serialization::MAX_PATH_BYTES);
+              break;
             }
+            ++it;
           }
-
-          if (found && self->cache) {
-            self->cache->createSpineEntry(href);
+        } else {
+          // Fallback linear scan, only reached when the index is empty (no manifest
+          // items). The fast binary-search path above is used for all real manifests.
+          self->tempItemStore.seek(0);
+          std::string itemId;
+          while (self->tempItemStore.available()) {
+            if (!serialization::readString(self->tempItemStore, itemId, serialization::MAX_TEXT_BYTES) ||
+                !serialization::readString(self->tempItemStore, href, serialization::MAX_PATH_BYTES)) {
+              break;
+            }
+            if (itemId == idref) {
+              found = true;
+              break;
+            }
           }
         }
+
+        if (found && self->cache) {
+          self->cache->createSpineEntry(href);
+        }
       }
-      return;
     }
+    return;
   }
   // parse the guide
   if (self->state == IN_GUIDE && xmlLocalNameEquals(name, "reference")) {

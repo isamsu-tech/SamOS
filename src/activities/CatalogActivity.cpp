@@ -15,6 +15,7 @@
 #include "components/icons/search32.h"
 
 void CatalogActivity::onEnter() {
+  wifiWasConnected = wifiConnected();
   UiListActivity::onEnter();
   app.on(ACTION_SEARCH, &CatalogActivity::onSearchEvent, this);
   app.on(ACTION_CANCEL, &CatalogActivity::onCancelEvent, this);
@@ -22,7 +23,7 @@ void CatalogActivity::onEnter() {
 
 void CatalogActivity::onExit() {
   Activity::onExit();
-  if (WiFi.getMode() != WIFI_MODE_NULL) {
+  if (!wifiWasConnected && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
     silentRestart();

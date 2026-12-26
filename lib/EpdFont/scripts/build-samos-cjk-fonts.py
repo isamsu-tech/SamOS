@@ -42,6 +42,20 @@ def main():
     union |= set("欸誒唄耶啊喔哦啦嘛呢吧嗎呀哇哎唉嗯哼哈嘿喲囉嘍咯麼呃唔噢哩咧咦嗨")
     # v3.3: 喵 rendered as the missing-glyph box in the system UI.
     union |= set("喵")
+    # v3.37: 芫荽 is the Iansui face's name in the 系統字型 picker; the
+    # default face must carry both or the label boxes while 思源黑體 is
+    # the active family (neither char is in the Big5 set above). Same
+    # addition as build-samos-ui-fonts.py.
+    union |= set("芫荽")
+    # v3.13: 瑋 (U+744B, Big5 level-2) rendered as □ in a music track title
+    # (郭家瑋). The charset above is Big5 level-1 minus its 300 least
+    # frequent, so common Taiwan given-name characters from Big5 level-2
+    # (玉/日/女 radicals, 甯/彧) were missing from every built-in face and
+    # per-character fallback had nowhere to fall back to. Keep this list in
+    # sync with build-samos-ui-fonts.py. Every char is in the TC face.
+    union |= set("瑋瑄瑗瑀瑢璇璐珈珉珩珣琇琨琬琰甯彧"
+                 "昳昴昶晟晡晢晥晪晬晱晲晸晹晻晼"
+                 "婕婧婞婠婤婥婩婭婰婸婺婻婼婽媃媄媊媋媌媎媏媐媓媔媕媗")
     charset_file = SCRIPTS / "samos_chars.txt"
     charset_file.write_text("".join(sorted(union)), encoding="utf-8")
     print("union charset:", len(union), "->", charset_file)

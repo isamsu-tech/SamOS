@@ -21,4 +21,11 @@ struct BookmarkEntry {
   // font/margin/orientation. Absent (hasVisibleTextOffset == false) for pre-offset bookmarks.
   bool hasVisibleTextOffset = false;
   uint32_t visibleTextOffset = 0;
+
+  // Spine-layout generation the coordinates above belong to. 0 = legacy
+  // (for TXT: the pre-v3.6 single spine, whole-book visible offset);
+  // 1 = chapter-spine TXT (spine = chapter, offset spine-local). A legacy
+  // bookmark in a chapter-spine book must land by percentage, never by
+  // feeding its whole-book offset to a chapter spine.
+  uint16_t spineLayoutVersion = 0;
 };

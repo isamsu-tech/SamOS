@@ -132,6 +132,8 @@ class ActivityManager {
 
   // goTo... functions are convenient wrapper for replaceActivity()
   void goToFileTransfer();
+  // wifiOrHotspotOnly: mode selection lists Join Network / Create Hotspot only.
+  void goToFileTransfer(bool wifiOrHotspotOnly);
   void goToJoinNetwork();  // File Transfer straight into Join Network (post heap-defrag reboot)
   void goToUsbDrive();
   void goToSettings();
@@ -170,6 +172,10 @@ class ActivityManager {
   // Push the music page over the caller (file browser) playing this file;
   // Back pops back to the caller's exact position.
   void pushMusicFile(std::string path);
+  // Push the music page over the caller (reader menu) without starting or
+  // restarting playback; Back pops back to the caller's exact position and
+  // the music keeps playing (邊讀邊聽).
+  void pushMusic();
   void goToRecorder(bool autoRecord = false);
 #endif
 #ifndef SAMOS_LEGACY_PRODUCT
@@ -195,7 +201,8 @@ class ActivityManager {
   // Side key / inactivity: Standby over whatever is open. Closing it is a
   // wake: over the reader it pops back to the book exactly as left (the
   // reader object stayed on the stack under Standby, and its render redraws
-  // the whole page); over anything else it replaces with a fresh Home
+  // the whole page; Music likewise since v3.38); over anything else it
+  // replaces with a fresh Home
   // (complete redraw, FULL first frame), never a pop back to an incremental
   // page underneath. wakeToHome forces Home even over the reader (a
   // Home-assigned key pressed in Standby means Home, not "wake").
@@ -228,6 +235,20 @@ class ActivityManager {
   void popActivity();
 
   bool preventAutoSleep() const;
+#ifdef SAMOS_LEGACY_PRODUCT
+  // Standby light sleep must not freeze work running under the rest
+  // picture: playback/recording/radio, Xiaozhi, hotspot/transfer,
+  // Pomodoro, headphone pairing, a connected BLE page turner. Checks
+  // the whole stack (Standby itself always prevents auto-sleep, so
+  // preventAutoSleep() cannot answer this).
+  bool standbyLightSleepBlocked() const;
+  // Subset of the above that also exempts Standby from its 30-minute
+  // awake budget: work the user deliberately left running (playback,
+  // recording, radio, Xiaozhi, hotspot/transfer, Pomodoro). A pairing
+  // page or connected page turner blocks light sleep but not the
+  // budget, so that standby still powers off instead of draining.
+  bool standbyAwakeBudgetExempt() const;
+#endif
   bool requiresExclusiveStorageLoop() const;
   bool isReaderActivity() const;
   bool keepsBluetoothAlive() const;

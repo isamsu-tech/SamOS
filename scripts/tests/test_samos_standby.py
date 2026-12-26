@@ -149,6 +149,53 @@ int main(){
         self.assertIn('SETTINGS.sleepScreen = previousMode', install)
         self.assertIn('Storage.rename(SLEEP_IMAGE_BACKUP_PATH, SLEEP_IMAGE_PATH)', install)
 
+    def test_v349_wifi_off_standby_disconnect_touch_and_bounded_restore(self):
+        standby = (ROOT / 'src/activities/apps/standby/StandbyActivity.cpp').read_text()
+        # The v3.47 modem-sleep / v3.48 auto-light-sleep standby is retired:
+        # connected standby disconnects and runs manual light sleep instead.
+        self.assertNotIn('WIFI_PS_MIN_MODEM', standby)
+        self.assertNotIn('setWifiAutoLightSleep(true)', standby)
+        disconnect = method(standby, 'bool StandbyActivity::disconnectWifiForStandby(')
+        # Only a plain connected station: never AP/hotspot, never a join in
+        # flight, never a link with no saved credential to restore from.
+        self.assertIn('(mode & WIFI_MODE_AP) != 0', disconnect)
+        self.assertIn('WiFi.status() != WL_CONNECTED', disconnect)
+        self.assertIn('hasSavedCredential(ssid)', disconnect)
+        # Snapshot armed before the radio is touched; driver must not
+        # rejoin on its own between slices; full teardown to WIFI_MODE_NULL.
+        self.assertLess(disconnect.index('armStandbyWifiRestore(ssid)'),
+                        disconnect.index('WiFi.disconnect(false)'))
+        self.assertIn('WiFi.setAutoReconnect(false)', disconnect)
+        self.assertIn('esp_wifi_deinit()', disconnect)
+        # Disconnect is gated on the light-sleep idle gate, no sync, no USB,
+        # and the blocked check (playback/radio/Xiaozhi/Pomodoro/pairing/
+        # page turner/alarm) runs before it in tryLightSleep.
+        sleep = method(standby, 'bool StandbyActivity::tryLightSleep(')
+        self.assertLess(sleep.index('standbyLightSleepBlocked()'),
+                        sleep.index('disconnectWifiForStandby()'))
+        self.assertIn('idleMs >= standby_time::kLightSleepIdleMs && !syncActive && !usbBlocks', sleep)
+        # Touch sleeps before the slice; alarm slice cap stays.
+        self.assertIn('gpio.sleepTouchForStandby()', sleep)
+        self.assertLess(sleep.index('gpio.sleepTouchForStandby()'),
+                        sleep.index('powerManager.lightSleepFor(seconds)'))
+        self.assertIn('sam::alarmSecondsUntil()', sleep)
+        # Alarm ring wakes touch itself (Standby stays in the stack under it).
+        alarm = (ROOT / 'src/activities/settings/SamAlarmActivity.cpp').read_text()
+        ring = method(alarm, 'void SamAlarmRingActivity::onEnter(')
+        self.assertIn('gpio.wakeTouchFromStandby()', ring)
+        # Restore: bounded window, expiry tears WiFi off, no retry loop;
+        # ActivityManager never starts it under Standby/Sleep/Boot and a
+        # network page taking over cancels it.
+        net = (ROOT / 'src/NetworkStartup.cpp').read_text()
+        pump = method(net, 'void pumpStandbyWifiRestore(')
+        self.assertIn('kStandbyRestoreTimeoutMs = 15000u', net)
+        self.assertIn('WiFi.mode(WIFI_OFF)', pump)
+        self.assertIn('clearStandbyRestore()', pump)
+        manager = (ROOT / 'src/activities/ActivityManager.cpp').read_text()
+        self.assertIn('pumpStandbyWifiRestore(renderer, mayStartRestore)', manager)
+        self.assertIn('currentActivity->name != "Sleep"', manager)
+        self.assertIn('cancelStandbyWifiRestore()', manager)
+
     def test_sleep_network_toasts_do_not_damage_retained_page(self):
         source = (ROOT / 'src/main.cpp').read_text()
         drain = method(source, 'static void deliverSleepPluginEvents(')

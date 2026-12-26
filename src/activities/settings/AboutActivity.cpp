@@ -126,7 +126,7 @@ void AboutActivity::onEnter() {
       "MIT (SamOS, CrossMux, CrossPoint) · Noto Sans TC/SC: SIL OFL 1.1 · "
       "Zhuyin lexicon: McBopomofo (MIT) · ZhConvert tables: OpenCC (Apache-2.0) · "
       "MOE Mandarin Dictionary (Concise): CC BY-ND 3.0 TW · ECDICT: MIT · "
-      "minimp3: CC0";
+      "minimp3: CC0 · jf open 粉圓/Iansui: SIL OFL 1.1 · Helix AAC: RPSL";
 #elif defined(SAMOS_LEGACY_PRODUCT)
   rowValues_[ITEM_LICENSE] = "MIT (CrossMux, CrossPoint) · Inter font: SIL OFL 1.1";
 #else

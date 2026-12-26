@@ -31,7 +31,12 @@ constexpr char kCharset[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-. $/+%*";
 static_assert(std::size(kPatterns) == sizeof(kCharset) - 1);
 constexpr size_t kStartStopIndex = std::size(kPatterns) - 1;
 constexpr int kQuietUnits = 10;  // quiet zone, in narrow-element units
-constexpr int kWideUnits = 3;    // wide:narrow ratio at full screen
+// Element widths in half narrow-units: wide:narrow = 5:2 = 2.5:1, the
+// middle of the Code 39 ratio range (2:1 to 3:1), chosen because it
+// gives the largest narrow element when the barcode is scaled to fill
+// a fixed pixel width.
+constexpr int kNarrowHalfUnits = 2;
+constexpr int kWideHalfUnits = 5;
 
 const char* patternFor(const char c) {
   for (size_t i = 0; i < std::size(kPatterns); ++i) {
@@ -75,13 +80,72 @@ std::vector<std::string> encode(const std::string& text) {
   return patterns;
 }
 
-int moduleCount(const std::string& text) {
+Layout computeLayout(const std::string& text, const int targetWidth) {
+  Layout layout;
+  if (targetWidth <= 0) return layout;
   const auto patterns = encode(text);
-  if (patterns.empty()) return 0;
+  if (patterns.empty()) return layout;
+  const int symbolCount = static_cast<int>(patterns.size());
   // Per symbol: 6 narrow + 3 wide elements, plus one narrow
   // inter-character gap after every symbol but the last.
-  const int symbolUnits = 6 + 3 * kWideUnits;
-  return static_cast<int>(patterns.size()) * symbolUnits + static_cast<int>(patterns.size()) - 1 + 2 * kQuietUnits;
+  const int coreHalfUnits =
+      symbolCount * (6 * kNarrowHalfUnits + 3 * kWideHalfUnits) + (symbolCount - 1) * kNarrowHalfUnits;
+  const int totalHalfUnits = coreHalfUnits + 2 * kQuietUnits * kNarrowHalfUnits;
+  layout.elements.reserve(static_cast<size_t>(symbolCount) * 9 + static_cast<size_t>(symbolCount) - 1);
+
+  // Fractional narrow element, scaled to fill targetWidth exactly.
+  // The narrow element in px is X = 2 * targetWidth / totalHalfUnits;
+  // requiring X >= 1.25 keeps every rounded wide element (>= 3 px)
+  // strictly wider than every rounded narrow one (<= 2 px), so a
+  // scanner can still tell them apart. Full screen (448 px, 8 carrier
+  // characters): X = 2.73 px, quiet 28 px, narrow 2-3 px, wide 6-7 px.
+  if (8 * targetWidth >= 5 * totalHalfUnits) {
+    // Quiet zone rounded UP so it stays >= 10 narrow elements even
+    // though the core then scales to the remaining width.
+    layout.quietWidth = (2 * kQuietUnits * targetWidth + totalHalfUnits - 1) / totalHalfUnits;
+    const int coreWidth = targetWidth - 2 * layout.quietWidth;
+    int posHalfUnits = 0;
+    int prevPx = 0;
+    const auto push = [&](const int halfUnits) {
+      posHalfUnits += halfUnits;
+      // Round the cumulative position, never the element alone, so
+      // rounding error cannot accumulate across the barcode.
+      const int px = (posHalfUnits * coreWidth + coreHalfUnits / 2) / coreHalfUnits;
+      layout.elements.push_back(px - prevPx);
+      prevPx = px;
+    };
+    for (size_t s = 0; s < patterns.size(); ++s) {
+      if (s > 0) push(kNarrowHalfUnits);  // inter-character gap
+      for (const char e : patterns[s]) push(e == '1' ? kWideHalfUnits : kNarrowHalfUnits);
+    }
+    layout.totalWidth = targetWidth;
+    return layout;
+  }
+
+  // Small target (settings preview): widest integer narrow element,
+  // with a wide element 2-3x it, that fits with both quiet zones.
+  int narrow = 1;
+  int wide = 2;
+  for (int n = 4; n >= 1; --n) {
+    bool fits = false;
+    for (int w = 3 * n; w >= 2 * n; --w) {
+      const int total = symbolCount * (6 * n + 3 * w) + (symbolCount - 1) * n + 2 * kQuietUnits * n;
+      if (total <= targetWidth) {
+        narrow = n;
+        wide = w;
+        fits = true;
+        break;
+      }
+    }
+    if (fits) break;
+  }
+  for (size_t s = 0; s < patterns.size(); ++s) {
+    if (s > 0) layout.elements.push_back(narrow);  // inter-character gap
+    for (const char e : patterns[s]) layout.elements.push_back(e == '1' ? wide : narrow);
+  }
+  layout.quietWidth = kQuietUnits * narrow;
+  layout.totalWidth = symbolCount * (6 * narrow + 3 * wide) + (symbolCount - 1) * narrow + 2 * layout.quietWidth;
+  return layout;
 }
 
 Rect drawOverlay(const GfxRenderer& renderer, const Rect& area, const char* text) {
@@ -93,8 +157,10 @@ Rect drawOverlay(const GfxRenderer& renderer, const Rect& area, const char* text
 
   // Card geometry: side margin and a top margin so the card sits near the
   // top of the picture without touching the edge. Full screen this is a
-  // 448 px card at y+28 (v2.8: wider bars, still 16 px clear of each side);
-  // the settings preview scales the same proportions.
+  // 448 px card at y+28, 16 px clear of each side, and since v3.15 the
+  // bars (quiet zones included) fill that whole card width instead of
+  // the old 358 px; the settings preview scales the same proportions.
+  // The carrier text and the bar height are unchanged.
   const int sideMargin = std::clamp(area.width / 30, 8, 16);
   const int topMargin = std::clamp(area.height / 28, 8, 28);
   const int cardWidth = area.width - sideMargin * 2;
@@ -105,30 +171,12 @@ Rect drawOverlay(const GfxRenderer& renderer, const Rect& area, const char* text
   if (cardHeight > area.height - topMargin) return none;
   const Rect card{area.x + sideMargin, area.y + topMargin, cardWidth, cardHeight};
 
-  // Element sizing: pick the widest narrow element (and a wide element
-  // 2-3x it, the Code 39 ratio range) that fits the card with both
-  // 10-unit quiet zones. An 8-character carrier at full screen gets
-  // narrow 2 px / wide 6 px, 358 px of bars centred in the card; the
-  // small settings preview falls back to narrow 1 px.
-  const int innerWidth = cardWidth - padding * 2;
-  const int symbolCount = static_cast<int>(patterns.size());
-  int narrow = 1;
-  int wide = 2;
-  for (int n = 4; n >= 1; --n) {
-    bool fits = false;
-    for (int w = 3 * n; w >= 2 * n; --w) {
-      const int total = symbolCount * (6 * n + 3 * w) + (symbolCount - 1) * n + 2 * kQuietUnits * n;
-      if (total <= innerWidth) {
-        narrow = n;
-        wide = w;
-        fits = true;
-        break;
-      }
-    }
-    if (fits) break;
-  }
-  const int barsWidth = symbolCount * (6 * narrow + 3 * wide) + (symbolCount - 1) * narrow + 2 * kQuietUnits * narrow;
-  const int barsX = card.x + (cardWidth - barsWidth) / 2;
+  // Element sizing lives in computeLayout(): full screen the barcode
+  // fills the card width (448 px, quiet zones included); the small
+  // settings preview falls back to integer 1 px narrow elements.
+  const Layout layout = computeLayout(clean, cardWidth);
+  if (layout.elements.empty()) return none;
+  const int barsX = card.x + (cardWidth - layout.totalWidth) / 2;
   const int barsY = card.y + padding + textHeight + 4;
 
   // Clip to the card so bars never spill onto the picture if a narrow
@@ -141,16 +189,12 @@ Rect drawOverlay(const GfxRenderer& renderer, const Rect& area, const char* text
   const int textWidth = renderer.getTextWidth(SMALL_FONT_ID, clean.c_str());
   renderer.drawText(SMALL_FONT_ID, card.x + cardWidth - padding - textWidth, card.y + padding, clean.c_str(), true);
 
-  int x = barsX + kQuietUnits * narrow;
-  for (size_t s = 0; s < patterns.size(); ++s) {
-    if (s > 0) x += narrow;  // inter-character gap
-    bool bar = true;
-    for (const char e : patterns[s]) {
-      const int width = e == '1' ? wide : narrow;
-      if (bar) renderer.fillRect(x, barsY, width, barHeight, true);
-      x += width;
-      bar = !bar;
-    }
+  // Elements alternate bar/space starting and ending with a bar (the
+  // inter-character gaps are the narrow spaces between symbols).
+  int x = barsX + layout.quietWidth;
+  for (size_t i = 0; i < layout.elements.size(); ++i) {
+    if (i % 2 == 0) renderer.fillRect(x, barsY, layout.elements[i], barHeight, true);
+    x += layout.elements[i];
   }
   return card;
 }

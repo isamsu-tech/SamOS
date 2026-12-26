@@ -95,6 +95,11 @@ void SamWallpaperDownloadActivity::onEnter() {
   Activity::onEnter();
   state_ = State::Connecting;
   requestUpdate();
+  wifiWasConnected_ = WiFi.status() == WL_CONNECTED && WiFi.localIP() != IPAddress(0, 0, 0, 0);
+  if (wifiWasConnected_) {
+    onWifiResult(true);  // already connected: use the live link (v3.19)
+    return;
+  }
   if (!startActivityForResultWith<WifiSelectionActivity>(
           [this](const ActivityResult& result) { onWifiResult(!result.isCancelled); })) {
     state_ = State::Failed;
@@ -105,11 +110,13 @@ void SamWallpaperDownloadActivity::onEnter() {
 void SamWallpaperDownloadActivity::onExit() {
   Activity::onExit();
   const bool wifiWasEnabled = WiFi.getMode() != WIFI_MODE_NULL;
-  if (wifiWasEnabled) {
+  if (wifiWasEnabled && !wifiWasConnected_) {
     WiFi.disconnect(false);
     delay(30);
   }
   // Same as the font downloader: restart so WiFi and TLS memory is fully reclaimed.
+  // silentRestart captures a live link and re-joins it in the
+  // background at boot (v3.19), so this does not force a reconnect wait.
   if (wifiWasEnabled || usedNetwork_) silentRestart();
 }
 

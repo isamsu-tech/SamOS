@@ -15,6 +15,7 @@
 // frontlight controls are always there: they are what the panel is for. Pure
 // 1-bit: no dithered fills, selection reads as a filled tile. The grabber sits
 // along the panel's bottom edge, the edge the sheet is dragged from.
+inline bool& samAutoPageTurnRequested() { static bool v=false; return v; }
 class FrontlightPanelActivity final : public Activity, private UiAppHost {
   ButtonNavigator buttonNavigator;
 
@@ -44,7 +45,21 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // SamOS: a clock header, a row of round actions that work anywhere, and a
   // reading row (orientation, clean-refresh interval) only over a book, so no
   // control is shown where it has nothing to change.
-  enum class Tile : uint8_t { Night, Refresh, Standby, Transfer, Screenshot, Orientation, Clean, PageTurner, Reboot };
+  enum class Tile : uint8_t {
+    Night,
+    Refresh,
+    Standby,
+    Transfer,
+    Screenshot,
+    Wifi,
+    Bluetooth,
+    Orientation,
+    Clean,
+    PageTurner,
+    Reboot,
+    Shutdown,
+    AutoPage
+  };
   struct RoundAction {
     Tile tile;
     const freeink::Icon* icon;

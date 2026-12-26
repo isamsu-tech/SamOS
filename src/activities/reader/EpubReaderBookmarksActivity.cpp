@@ -4,6 +4,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
+#include <Txt.h>
 
 #include <algorithm>
 
@@ -88,8 +89,18 @@ void EpubReaderBookmarksActivity::openSelectedBookmark() {
   // The offset is spine-relative, so carry its spine even when the legacy page hints below
   // are stale. The reader validates the index.
   result.spineIndex = bookmark.computedSpineIndex;
-  if (bookmark.computedChapterPageCount > 0 && bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
-      bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
+  // Pre-v3.6 TXT bookmark (single spine, whole-book offset) in a
+  // chapter-spine book: land by percentage, not by stale coordinates.
+  const bool legacyTxtBookmark = Txt::isTxtOrMd(epub->getPath()) && epub->getSpineItemsCount() > 1 &&
+                                 bookmark.spineLayoutVersion == 0 && bookmark.computedSpineIndex == 0 &&
+                                 bookmark.percentage > 0.0f;
+  if (legacyTxtBookmark) {
+    result.xpath.clear();
+    result.hasVisibleTextOffset = false;
+    result.spineIndex = -1;
+  } else if (bookmark.computedChapterPageCount > 0 &&
+             bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
+             bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
     result.page = bookmark.computedChapterProgress;
     result.totalPages = bookmark.computedChapterPageCount;
   }

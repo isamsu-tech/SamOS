@@ -18,12 +18,18 @@ SECTION = ROOT / 'lib/Epub/Epub/Section.cpp'
 
 
 class SamOsChapterJumpTest(unittest.TestCase):
-    def test_no_absolute_foreground_build_cap(self):
-        # The 120 s cap failed every jump >~10 chapters past the partial
-        # watermark; only the no-progress stall may stop a foreground build.
+    def test_foreground_build_budget_defers_not_fails(self):
+        # v3.6: the foreground build is time-bounded so a giant spine cannot
+        # hold the indexing popup for minutes, but expiry only defers --
+        # it requires a readable fallback page and the retained target is
+        # landed by the background build. The old 120 s hard cap (which
+        # failed far jumps outright) must not return.
         self.assertNotIn('FOREGROUND_BUILD_MAX_MS', READER.read_text())
         self.assertNotIn('FOREGROUND_BUILD_MAX_MS', READER_H.read_text())
         source = READER.read_text()
+        self.assertIn('FOREGROUND_BUILD_BUDGET_MS', READER_H.read_text())
+        self.assertEqual(
+            source.count('now - buildStartMs >= FOREGROUND_BUILD_BUDGET_MS && section->pageCount > 0'), 2)
         stall = 'if (now - lastProgressMs >= FOREGROUND_BUILD_STALL_MS)'
         self.assertEqual(source.count(stall), 2)  # chapter + percent builds
         run_cpp(r'''

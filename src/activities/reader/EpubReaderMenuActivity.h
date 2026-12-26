@@ -28,9 +28,13 @@ class EpubReaderMenuActivity final : public UiListActivity {
     SYNC,
     DELETE_CACHE,
     DICTIONARY,
-    IMAGE_SCALING,  // Legacy action ID; image scaling remains in Settings.
-    ZH_CONVERT,     // SamOS: Simplified/Traditional display conversion.
-    VERTICAL_TEXT   // SamOS: horizontal / vertical (直排) reading direction.
+    IMAGE_SCALING,       // Legacy action ID; image scaling remains in Settings.
+    ZH_CONVERT,          // SamOS: Simplified/Traditional display conversion.
+    VERTICAL_TEXT,       // SamOS: horizontal / vertical (直排) reading direction.
+    WEBDAV_SYNC,         // SamOS: WebDAV progress sync from the reader menu.
+    MUSIC,               // SamOS: music page pushed over the reader (邊讀邊聽).
+    TOUCH_ZONES,         // SamOS: 3x3 touch-zone settings (SamTouchZoneActivity).
+    CUSTOMISE_STATUS_BAR // SamOS: reader status bar settings (StatusBarSettingsActivity).
   };
 
   struct MenuItem {
@@ -52,7 +56,7 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
-  static constexpr size_t MAX_MENU_ITEMS = 17;
+  static constexpr size_t MAX_MENU_ITEMS = 16;
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 

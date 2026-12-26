@@ -149,6 +149,9 @@ class HalGPIO {
   void clearTouchTapEvent();
   void prepareForDeepSleep();
   bool restoreTouchAfterDisplayReset();
+  // Standby light sleep touch quiesce/wake (Metalio; no-op elsewhere).
+  bool sleepTouchForStandby();
+  bool wakeTouchFromStandby();
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
   // Verify that the physical power button remains held through input debounce.

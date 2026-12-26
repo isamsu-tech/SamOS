@@ -54,10 +54,23 @@ typedef enum {
     EXTRA_POMO_SOUND_ALL_DONE,
 } extra_pomo_sound_t;
 
+/* UI 可輸入/持久化的分鐘與輪數範圍（單一來源）：介面、數字鍵盤、
+ * 持久化驗證與下方狀態機夾限都必須涵蓋這些值，否則使用者設的值會被
+ * 默默夾短、顯示與實際運行不一致（長休息曾 UI 上限 180 分、狀態機
+ * 只到 120 分）。 */
+#define EXTRA_POMO_FOCUS_MINUTES_MIN 1
+#define EXTRA_POMO_FOCUS_MINUTES_MAX 180
+#define EXTRA_POMO_SHORT_MINUTES_MIN 1
+#define EXTRA_POMO_SHORT_MINUTES_MAX 90
+#define EXTRA_POMO_LONG_MINUTES_MIN 1
+#define EXTRA_POMO_LONG_MINUTES_MAX 180
+#define EXTRA_POMO_CYCLES_MIN 1
+#define EXTRA_POMO_CYCLES_MAX 12
+
 typedef struct {
-    uint32_t focus_sec;          /* 預設 25*60，範圍 60..4*3600 */
-    uint32_t short_break_sec;    /* 預設 5*60，範圍 30..3600 */
-    uint32_t long_break_sec;     /* 預設 15*60，範圍 60..2*3600 */
+    uint32_t focus_sec;          /* 預設 25*60，範圍 60..180*60 */
+    uint32_t short_break_sec;    /* 預設 5*60，範圍 30..90*60 */
+    uint32_t long_break_sec;     /* 預設 15*60，範圍 60..180*60 */
     uint32_t cycles_before_long; /* 預設 4，範圍 1..12 */
     uint32_t total_cycles;       /* 0=無限循環；>0 完成後 DONE */
     extra_pomo_alert_mode_t alert_mode; /* 結束提醒：震動/聲音/兩者 */
@@ -80,7 +93,10 @@ void extra_pomo_destroy(extra_pomodoro_t *p);
 void extra_pomo_set_config(extra_pomodoro_t *p, const extra_pomo_config_t *config);
 extra_pomo_config_t extra_pomo_get_config(const extra_pomodoro_t *p);
 
-void extra_pomo_start(extra_pomodoro_t *p, int64_t now_ms);  /* IDLE/DONE -> FOCUS */
+void extra_pomo_start(extra_pomodoro_t *p, int64_t now_ms);  /* IDLE/DONE -> idle 階段（預設 FOCUS） */
+/* IDLE/DONE 時選擇下一個要開始的階段（FOCUS/SHORT_BREAK/LONG_BREAK），
+ * 供 UI 的專注/休息切換；回到 IDLE，remaining 顯示該階段時長。 */
+void extra_pomo_set_idle_phase(extra_pomodoro_t *p, extra_pomo_state_t phase);
 void extra_pomo_pause(extra_pomodoro_t *p, int64_t now_ms);
 void extra_pomo_resume(extra_pomodoro_t *p, int64_t now_ms);
 void extra_pomo_reset(extra_pomodoro_t *p);                  /* -> IDLE，清循環數 */
@@ -90,7 +106,7 @@ void extra_pomo_skip(extra_pomodoro_t *p, int64_t now_ms);   /* 跳至下一階�
  * 但只觸發一次完成事件（不連環跳多階段）。 */
 void extra_pomo_tick(extra_pomodoro_t *p, int64_t now_ms);
 extra_pomo_state_t extra_pomo_state(const extra_pomodoro_t *p);
-extra_pomo_state_t extra_pomo_current_phase(const extra_pomodoro_t *p); /* PAUSED 時回原階段 */
+extra_pomo_state_t extra_pomo_current_phase(const extra_pomodoro_t *p); /* PAUSED 回原階段，IDLE 回 idle 階段，DONE 回 FOCUS */
 uint32_t extra_pomo_remaining_sec(const extra_pomodoro_t *p, int64_t now_ms);
 uint32_t extra_pomo_completed_cycles(const extra_pomodoro_t *p);
 /* 設定序列化（存 SD/NVS 由 UI 決定）： "POMO1 focus short long before total alert"（alert 0=震動 1=聲音 2=兩者，舊格式缺 alert 視為震動） */

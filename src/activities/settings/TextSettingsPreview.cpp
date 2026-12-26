@@ -142,7 +142,7 @@ void renderPreview(const GfxRenderer& renderer, PreviewLayout& layout, int previ
   }
 
   // Draw the sample twice so the paragraph gap is visible
-  GfxRenderer::SyntheticBoldScope syntheticBold(renderer, SETTINGS.fakeBold);
+  GfxRenderer::SyntheticBoldScope syntheticBold(renderer, SETTINGS.fakeBold, /*allText=*/true);
   int y = textTop;
   for (int paragraph = 0; paragraph < 2; paragraph++) {
     for (const auto& line : layout.lines) {

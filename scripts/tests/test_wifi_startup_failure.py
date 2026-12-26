@@ -15,14 +15,16 @@ class WifiStartupFailureTest(unittest.TestCase):
             'void WifiSelectionActivity::attemptConnection()',
             'void WifiSelectionActivity::onScanEvent('))
         run_cpp(r'''
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
 #define LOG_ERR(...) ((void)0)
+#define LOG_INF(...) ((void)0)
 constexpr int WIFI_STA = 1, WIFI_SCAN_FAILED = -2;
-constexpr int WIFI_ALL_CHANNEL_SCAN = 0, WIFI_CONNECT_AP_BY_SIGNAL = 0;
+constexpr int WIFI_FAST_SCAN = 0, WIFI_ALL_CHANNEL_SCAN = 1, WIFI_CONNECT_AP_BY_SIGNAL = 0;
 unsigned long millis() { return 0; }
 void delay(int) {}
 bool readStationMac(uint8_t (&)[6]) { return false; }
@@ -36,18 +38,23 @@ bool setMode(int, int) { ++starts; return success; }
 struct {
  int disconnects = 0, scans = 0, connections = 0, scanResult = -1;
  void persistent(bool) {}
+ void setAutoReconnect(bool) {}
  void disconnect(bool = false, bool = false) { ++disconnects; }
- int scanNetworks(bool) { ++scans; return scanResult; }
+ int scanNetworks(bool, bool = false, bool = false, uint32_t = 300) { ++scans; return scanResult; }
  void setScanMethod(int) {}
  void setSortMethod(int) {}
  void setHostname(const char*) {}
- void begin(const char*, const char* = nullptr) { ++connections; }
+ void begin(const char*, const char* = nullptr, int32_t = 0, const uint8_t* = nullptr) { ++connections; }
 } WiFi;
 class WifiSelectionActivity {
  public:
  int renderer = 0, realNetworkCount = 0;
  bool autoConnecting = true, manualNetworkListRequested = false, selectedRequiresPassword = false;
- unsigned long connectionStartTime = 0;
+ bool allowAutoConnect = true;
+ bool directApAttempt = false;
+ std::array<uint8_t, 6> selectedBssid{};
+ int32_t selectedChannel = 0;
+ unsigned long connectionStartTime = 0, enterTime = 0, scanStartTime = 0;
  std::string connectedIP, connectionError, selectedSSID, enteredPassword;
  std::vector<int> networks, networkStatuses, networkRowItems;
  struct { void reset() {} } listNav;

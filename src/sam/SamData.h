@@ -52,6 +52,9 @@ struct DictEntry {
   std::string definition;
   bool english = false;
   bool fromBuiltin = false;
+  // Chinese query with no MOE entry, answered from the ECDICT reverse
+  // lookup alone (head is the query, definition is the English list).
+  bool reverseOnly = false;
 };
 
 // Streaming KDICT lookup: binary search over the on-card index, one
@@ -65,6 +68,27 @@ class SamDict {
   // lowercased. Falls back to a small built-in table without SD data.
   static bool lookup(const std::string& word, DictEntry& out);
   static bool isEnglishWord(const std::string& word);
+  // Chinese -> English reverse lookup over the existing ECDICT pack
+  // (no new SD data): ecdict.bin definitions are Traditional Chinese
+  // glosses joined by ','/';', so a Chinese query is matched against
+  // those glosses and the English headwords returned, best first.
+  // Scoring prefers an exact gloss segment (test for 測試) over a
+  // segment that merely contains the query (自動測試系統), earlier
+  // senses over later ones, and penalises abbreviation-length
+  // headwords. The pack is scanned as a stream (records are packed
+  // sequentially from the header's dataOffset; see SamData.cpp) with
+  // one 32 KB buffer: v3.50 loaded the whole 4.2 MB pack into one
+  // contiguous PSRAM block, which silently failed whenever the
+  // largest free block was smaller (Zhuyin lexicon just released,
+  // ZhConvert tables / TTF prefix / glyph arena resident), so the
+  // English section simply never appeared.
+  // Returns the number of matches written to out (<= maxResults);
+  // 0 when the pack is absent/unreadable or nothing matches, with
+  // the reason in *status when given so the UI can say so instead
+  // of showing a Chinese-only result with no explanation.
+  enum class ReverseStatus { Ok, NoMatch, PackMissing, PackUnreadable };
+  static size_t lookupEnglishForChinese(const std::string& chinese, std::vector<DictEntry>& out,
+                                        size_t maxResults = 6, ReverseStatus* status = nullptr);
 };
 
 // Offline English pronunciation pack (/samos/dict/pronunciation.bin,

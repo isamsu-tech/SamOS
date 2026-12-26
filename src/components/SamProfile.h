@@ -32,9 +32,12 @@ bool hasLegacyPresetAvatar();
 void drawPresetAvatar(const GfxRenderer& renderer, const Rect& rect, int index);
 // "" restores the brand badge. Saves settings; the previous value returns on failure.
 bool setAvatar(const char* value);
-// The card's visible rectangle is also its only touch target.
+// The card's visible rectangle is also its only touch target. avatarSize
+// pins the avatar's edge length (centred vertically) so the frame can be
+// shorter than the old pad-derived height without shrinking or clipping
+// the avatar; 0 keeps the legacy height-minus-padding size.
 void drawCard(UiScreen& screen, const GfxRenderer& renderer, freeink::ui::Rect rect, freeink::ui::ActionId action,
-              int value = 0);
+              int value = 0, int avatarSize = 0);
 bool importAvatar(const std::string& path);
 }  // namespace SamProfile
 #endif

@@ -41,7 +41,8 @@ void CalibreConnectActivity::onEnter() {
   lastProcessedCompleteAt = 0;
   exitRequested = false;
 
-  if (WiFi.status() != WL_CONNECTED) {
+  wifiWasConnected = WiFi.status() == WL_CONNECTED;
+  if (!wifiWasConnected) {
     startActivityForResultWith<WifiSelectionActivity>([this](const ActivityResult& result) {
       if (!result.isCancelled) {
         const auto& wifi = std::get<WifiResult>(result.data);
@@ -66,7 +67,7 @@ void CalibreConnectActivity::onExit() {
 
   MDNS.end();
 
-  if (WiFi.getMode() != WIFI_MODE_NULL) {
+  if (!wifiWasConnected && WiFi.getMode() != WIFI_MODE_NULL) {
     WiFi.disconnect(false);
     delay(30);
     silentRestart();

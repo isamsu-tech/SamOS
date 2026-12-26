@@ -10,7 +10,6 @@
 #include <cstdio>
 
 #include "CrossPointSettings.h"
-#include "FontDownloadActivity.h"
 #include "FontInstaller.h"
 #include "SdCardFontSystem.h"
 #include "TextSettingsActivity.h"
@@ -51,15 +50,18 @@ void FontLibraryActivity::rebuildRows() {
   const auto& families = sdFontSystem.registry().getFamilies();
   if (familyIndex_ >= static_cast<int>(families.size())) familyIndex_ = -1;
   if (familyIndex_ < 0) {
-    rows_[0].label = tr(STR_SAM_FONT_ONLINE);
-    rows_[1].label = tr(STR_SAM_FONT_IMPORT);
-    rows_[1].subtitle = tr(STR_SAM_FONT_IMPORT_TYPES);
-    rowCount_ = ROOT_ACTIONS + std::min<int>(families.size(), SdCardFontRegistry::MAX_SD_FAMILIES);
-    for (int i = ROOT_ACTIONS; i < rowCount_; ++i) {
-      const auto& family = families[i - ROOT_ACTIONS];
+    // v3.11: fonts and their settings only -- the online-download and
+    // import-guide rows are gone.
+    rowCount_ = std::min<int>(families.size(), SdCardFontRegistry::MAX_SD_FAMILIES);
+    for (int i = 0; i < rowCount_; ++i) {
+      const auto& family = families[i];
       rows_[i].label = family.name.c_str();
       rows_[i].value = family.name == SETTINGS.sdFontFamilyName ? tr(STR_SELECTED) : nullptr;
       rows_[i].subtitle = family.vector ? tr(STR_SAM_FONT_VECTOR) : tr(STR_SAM_FONT_BITMAP);
+    }
+    if (rowCount_ == 0) {
+      rows_[0].label = tr(STR_NO_FONTS_AVAILABLE);
+      rowCount_ = 1;  // inert placeholder; activateIndex ignores it
     }
   } else {
     rowCount_ = 2;
@@ -172,17 +174,12 @@ void FontLibraryActivity::activateIndex(const int index) {
       openTextSettings(true);
     else
       confirmDelete();
-  } else if (index == 0) {
-    if (!startActivityForResultWith<FontDownloadActivity>([this](const ActivityResult&) { refreshAfterChild(); })) {
-      showInfo(StrId::STR_MEMORY_ERROR);
-    }
-  } else if (index == 1) {
-    showInfo(StrId::STR_SAM_FONT_IMPORT_GUIDE);
   } else {
+    if (index >= static_cast<int>(sdFontSystem.registry().getFamilies().size())) return;  // empty placeholder
     RenderLock lock(*this);
     closeRouting();
     rootNav_ = nav;
-    familyIndex_ = index - ROOT_ACTIONS;
+    familyIndex_ = index;
     nav.reset();
     rebuildRows();
     requestUpdate();

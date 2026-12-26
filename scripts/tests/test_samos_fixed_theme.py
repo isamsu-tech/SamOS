@@ -59,14 +59,14 @@ int main() {
   SETTINGS.inxRecentLayout=SETTINGS.inxLibraryLayout=SETTINGS.inxAppsLayout=SETTINGS.inxTabPosition=saved;
   ui.setTheme(static_cast<CrossPointSettings::UI_THEME>(saved));
   assert(SETTINGS.uiTheme==CrossPointSettings::INX);
-  assert(SETTINGS.inxRecentLayout==0 && SETTINGS.inxLibraryLayout==0 && SETTINGS.inxAppsLayout==0 && SETTINGS.inxTabPosition==1);
+  assert(SETTINGS.inxRecentLayout==0 && SETTINGS.inxLibraryLayout==saved && SETTINGS.inxAppsLayout==0 && SETTINGS.inxTabPosition==1);
   assert(ui.currentTheme==&ui.fixedTheme && ui.currentType==CrossPointSettings::INX);
   assert(ui.currentMetrics==&InxMetrics::values && !ui.metricsValid);
   SETTINGS.uiTheme=saved;
   SETTINGS.inxRecentLayout=SETTINGS.inxLibraryLayout=SETTINGS.inxAppsLayout=SETTINGS.inxTabPosition=saved;
   ui.metricsValid=true; ui.reload();
   assert(SETTINGS.uiTheme==CrossPointSettings::INX && ui.currentTheme==&ui.fixedTheme);
-  assert(SETTINGS.inxRecentLayout==0 && SETTINGS.inxLibraryLayout==0 && SETTINGS.inxAppsLayout==0 && SETTINGS.inxTabPosition==1);
+  assert(SETTINGS.inxRecentLayout==0 && SETTINGS.inxLibraryLayout==saved && SETTINGS.inxAppsLayout==0 && SETTINGS.inxTabPosition==1);
   assert(!UITheme::supportsCoverGrid() && !UITheme::hasCoverGridHome());
   assert(ui18RegularFont.data==&notosans_16_regular && ui18BoldFont.data==&notosans_16_bold);
  }
@@ -147,7 +147,7 @@ int main() {
         self.assertIn('#ifdef SAMOS_LEGACY_PRODUCT\n  uiTheme = INX;\n  enforceProductLayout();\n#else\n  uiTheme = value(20, uiTheme);', legacy)
         self.assertIn('doc["samHomePhrase"] = samHomePhrase', saving)
 
-    def test_all_layout_json_values_are_pinned_and_other_preferences_untouched(self):
+    def test_fixed_layouts_pinned_and_library_layout_is_a_persisted_choice(self):
         source = (ROOT / 'src/CrossPointSettings.cpp').read_text()
         loading = method(source, 'bool CrossPointSettings::fromJson(')
         start = loading.index('  struct FixedLayout {')
@@ -169,10 +169,10 @@ struct Value {
  Value& operator=(uint8_t value){n=value;null=false;return *this;}
 };
 struct Doc {
- Value values[4];
+ Value values[5];
  Value& operator[](const char* key){
-  const char* keys[]={"inxRecentLayout","inxLibraryLayout","inxAppsLayout","inxTabPosition"};
-  for(unsigned i=0;i<4;++i) if(std::strcmp(key,keys[i])==0) return values[i];
+  const char* keys[]={"inxRecentLayout","inxLibraryLayout","samLibraryListDefault","inxAppsLayout","inxTabPosition"};
+  for(unsigned i=0;i<5;++i) if(std::strcmp(key,keys[i])==0) return values[i];
   assert(false);return values[0];
  }
 };
@@ -187,20 +187,38 @@ struct CrossPointSettings {
 };
 NORMALIZE
 int main() {
- for(unsigned key=0;key<4;++key) for(int value=-1;value<=256;++value) {
+ // Fixed layouts stay pinned whatever the file holds; the library layout
+ // migrates to list once (marker absent, old saves always carried the
+ // forced icons value) and is honoured after that.
+ for(int value=-1;value<=256;++value) {
   CrossPointSettings s;
-  Doc doc{{{0},{0},{0},{1}}};
-  doc.values[key].n=value;
-  assert(s.load(doc)==(value!=(key==3?1:0)));
-  assert(s.uiTheme==5 && s.inxRecentLayout==0 && s.inxLibraryLayout==0 && s.inxAppsLayout==0 && s.inxTabPosition==1);
+  Doc doc{{{value},{0},{0,true},{value},{value}}};
+  const bool resave=s.load(doc);
+  assert(s.uiTheme==5 && s.inxRecentLayout==0 && s.inxAppsLayout==0 && s.inxTabPosition==1);
+  assert(s.inxLibraryLayout==1 && resave);
   assert(s.readerFontSize==18 && std::strcmp(s.phrase,"My phrase")==0);
-  // Saving cannot export an alternate layout, even if a field was mutated in RAM.
-  s.inxRecentLayout=s.inxLibraryLayout=s.inxAppsLayout=s.inxTabPosition=255;
-  s.save(doc);
-  for(unsigned i=0;i<4;++i) assert(doc.values[i].n==(i==3?1:0));
  }
- CrossPointSettings s;Doc missing{{{0,true},{0,true},{0,true},{0,true}}};
- assert(!s.load(missing) && s.inxTabPosition==1 && s.inxRecentLayout==0);
+ for(int saved=-1;saved<=256;++saved) {
+  CrossPointSettings s;
+  Doc doc{{{0},{saved},{1},{0},{1}}};
+  assert(!s.load(doc));
+  assert(s.inxLibraryLayout==(saved==0||saved==1?saved:1));
+ }
+ // Saving exports the fixed layouts, the actual library choice and the
+ // migration marker, even if fixed fields were mutated in RAM.
+ CrossPointSettings s;
+ s.inxRecentLayout=s.inxAppsLayout=s.inxTabPosition=255;
+ s.inxLibraryLayout=0;
+ Doc doc{};
+ s.save(doc);
+ assert(doc.values[0].n==0 && doc.values[1].n==0 && doc.values[2].n==1);
+ assert(doc.values[3].n==0 && doc.values[4].n==1);
+ s.inxLibraryLayout=255;
+ s.save(doc);
+ assert(doc.values[1].n==1);
+ CrossPointSettings fresh;
+ Doc missing{{{0,true},{0,true},{0,true},{0,true},{0,true}}};
+ assert(fresh.load(missing) && fresh.inxLibraryLayout==1 && fresh.inxTabPosition==1);
 }
 '''.replace('MIGRATION', migration).replace('SAVE', save).replace('NORMALIZE', method(source, 'void CrossPointSettings::enforceProductLayout('))
         run_cpp(program)

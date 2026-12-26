@@ -135,3 +135,28 @@ TEST(ContentOpfParserCover, ReadingParserStillOpensManifestCache) {
   EXPECT_EQ(Storage.writeOpens, 1);
   EXPECT_EQ(Storage.readOpens, 1);
 }
+
+TEST(ContentOpfParserCover, CapturesFirstSpineIdrefWithoutCacheAndResolvesWantedItem) {
+  const std::string xml = R"(<package><metadata/>
+    <manifest><item id="cover-page" href="cover.xhtml" media-type="application/xhtml+xml"/>
+    <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest>
+    <spine><itemref idref="cover-page"/><itemref idref="chapter"/></spine></package>)";
+  const std::string cachePath = "/missing-cache";
+  const std::string basePath = "OPS/";
+  Storage = {};
+  {
+    ContentOpfParser parser(cachePath, basePath, xml.size(), nullptr);
+    parse(parser, xml);
+    EXPECT_TRUE(parser.coverItemHref.empty());
+    EXPECT_EQ(parser.firstSpineIdref, "cover-page");
+  }
+  {
+    // Second pass: resolve the first spine idref to its manifest href.
+    ContentOpfParser parser(cachePath, basePath, xml.size(), nullptr);
+    parser.wantedItemId = "cover-page";
+    parse(parser, xml);
+    EXPECT_EQ(parser.wantedItemHref, "OPS/cover.xhtml");
+  }
+  EXPECT_EQ(Storage.writeOpens, 0);
+  EXPECT_EQ(Storage.readOpens, 0);
+}

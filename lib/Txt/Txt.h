@@ -27,6 +27,14 @@ class Txt {
   static bool validateCache(const std::string& filepath, const std::string& cachePath, size_t cachedSize);
   static void invalidateCache(const std::string& cachePath);
   static bool streamTxtToHtml(const std::string& filepath, Print& out, const std::string& cachePath);
+  // SamOS v3.6 chapter-spine TXT: each spine href encodes its source byte
+  // range ("txt/<start>-<end>.html"), so opening/jumping converts and lays
+  // out only that chapter instead of the whole book. parseSpineRange
+  // recognises the encoding; streamTxtRangeToHtml converts just the range
+  // (no global txt-map is written -- visible offsets are spine-local).
+  static bool parseSpineRange(std::string_view href, uint32_t& start, uint32_t& end);
+  static bool streamTxtRangeToHtml(const std::string& filepath, Print& out, const std::string& cachePath,
+                                   uint32_t start, uint32_t end);
   static int tocIndexForPosition(const std::string& filepath, const std::string& cachePath, uint32_t visibleOffset,
                                  uint8_t* chapterProgress = nullptr);
   static bool resolveChapterPosition(const std::string& filepath, const std::string& cachePath, std::string_view anchor,

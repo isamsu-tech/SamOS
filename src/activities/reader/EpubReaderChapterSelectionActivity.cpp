@@ -10,6 +10,7 @@
 #ifdef SAMOS_PRODUCT
 #include "CrossPointSettings.h"
 #include "sam/SamData.h"
+#include "sam/SamUiFont.h"
 #endif
 #include "MappedInputManager.h"
 #include "components/UIScale.h"
@@ -100,7 +101,13 @@ void EpubReaderChapterSelectionActivity::refreshTocWindow(const int start) {
     int count;
   } prewarmCtx{windowLabels, windowCount};
   renderer.prewarmFallbackText(
+#ifdef SAMOS_PRODUCT
+      // Rows draw in the menu font (builtin faces, v3.52); no SD glyph
+      // prewarm is needed for them.
+      sam::SAM_MENU_FONT_ID,
+#else
       uiScaleSpec(true).bodyFontId,
+#endif
       [](const void* ctx, uint32_t i) -> const char* {
         const auto* c = static_cast<const PrewarmCtx*>(ctx);
         return i < static_cast<uint32_t>(c->count) ? c->labels[i].c_str() : nullptr;
@@ -169,6 +176,14 @@ bool EpubReaderChapterSelectionActivity::handleButtons() {
 }
 
 void EpubReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
+#ifdef SAMOS_PRODUCT
+  // v3.52: chapter rows (and the ±100 jump buttons, also bodyText) at
+  // the reader-menu size -- half a step above the old bodyText, same
+  // SAM_MENU_FONT_ID binding as the reader menu. Restored at the end
+  // of buildScreen so shared theme tokens never derive from it (same
+  // pattern as EpubReaderMenuActivity).
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, sam::SAM_MENU_FONT_ID);
+#endif
   const auto& metrics = uiThemeMetrics(true);
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
   // Content: the safe area minus the header band drawChrome paints the title in.
@@ -179,10 +194,16 @@ void EpubReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
   if (!epub) {
+#ifdef SAMOS_PRODUCT
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(true).bodyFontId);
+#endif
     return;
   }
   if (listCount() == 0) {
     screen.centeredText(tr(STR_NO_CHAPTERS), screen.theme().bodyText);
+#ifdef SAMOS_PRODUCT
+    uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(true).bodyFontId);
+#endif
     return;
   }
 
@@ -213,12 +234,28 @@ void EpubReaderChapterSelectionActivity::buildScreen(UiScreen& screen) {
   refreshTocWindow(nav.top);
   props.items = windowItems;
   props.itemsWindowFirst = static_cast<uint16_t>(windowStart);
+#ifdef SAMOS_PRODUCT
+  // One line per chapter at the menu size; row height derives from the
+  // label font's line height, so rows grow with the glyphs and the
+  // viewport scrolls instead of overlapping.
+  props.labelText = screen.theme().bodyText;
+  props.labelText.maxLines = 1;
+#endif
   screen.list(props);
+#ifdef SAMOS_PRODUCT
+  uiTarget.setFont(fui::GfxRendererTarget::FONT_BODY, uiScaleSpec(true).bodyFontId);
+#endif
 }
 
 void EpubReaderChapterSelectionActivity::drawChrome() {
   const auto& metrics = uiThemeMetrics(true);
   const Rect safe = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
+  // v3.52: header title at the same menu size as the chapter rows.
+#ifdef SAMOS_PRODUCT
+  GUI.drawHeaderWithStyle(renderer, Rect{safe.x, safe.y + metrics.topPadding, safe.width, metrics.headerHeight},
+                          tr(STR_SELECT_CHAPTER), nullptr, true, true, true, sam::SAM_MENU_FONT_ID);
+#else
   GUI.drawHeaderWithStyle(renderer, Rect{safe.x, safe.y + metrics.topPadding, safe.width, metrics.headerHeight},
                           tr(STR_SELECT_CHAPTER), nullptr, true, true);
+#endif
 }

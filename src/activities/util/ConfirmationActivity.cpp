@@ -9,8 +9,12 @@
 
 ConfirmationActivity::ConfirmationActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                            const std::string& heading, const std::string& body,
-                                           const BodyPlacement bodyPlacement)
-    : Activity("Confirmation", renderer, mappedInput), heading(heading), body(body), bodyPlacement(bodyPlacement) {}
+                                           const BodyPlacement bodyPlacement, const bool confirmOnly)
+    : Activity("Confirmation", renderer, mappedInput),
+      heading(heading),
+      body(body),
+      bodyPlacement(bodyPlacement),
+      confirmOnly(confirmOnly) {}
 
 void ConfirmationActivity::onEnter() {
   if (!UITheme::getInstance().hasMainTabs()) {
@@ -19,13 +23,15 @@ void ConfirmationActivity::onEnter() {
     // Both texts live inside the dialog: the heading as its caption and the
     // subject (a book title) as the wrapping headline beneath it. No
     // pre-truncation — the dialog wraps both to its own width.
-    const char* options[] = {I18N.get(StrId::STR_CANCEL), I18N.get(StrId::STR_CONFIRM)};
-    confirmPopup.show(heading.c_str(), body.c_str(), options, 2, 0, [this](int idx) {
-      ActivityResult res;
-      res.isCancelled = (idx != 1);
-      setResult(std::move(res));
-      finish();
-    });
+    const char* cancelConfirm[] = {I18N.get(StrId::STR_CANCEL), I18N.get(StrId::STR_CONFIRM)};
+    const char* confirmOnlyOptions[] = {I18N.get(StrId::STR_CONFIRM)};
+    confirmPopup.show(heading.c_str(), body.c_str(), confirmOnly ? confirmOnlyOptions : cancelConfirm,
+                      confirmOnly ? 1 : 2, 0, [this](int idx) {
+                        ActivityResult res;
+                        res.isCancelled = confirmOnly ? (idx != 0) : (idx != 1);
+                        setResult(std::move(res));
+                        finish();
+                      });
 
     requestUpdate(true);
 
@@ -49,7 +55,8 @@ void ConfirmationActivity::onEnter() {
     }
   }
 
-  const char* options[] = {I18N.get(StrId::STR_CANCEL), I18N.get(StrId::STR_CONFIRM)};
+  const char* cancelConfirm[] = {I18N.get(StrId::STR_CANCEL), I18N.get(StrId::STR_CONFIRM)};
+  const char* confirmOnlyOptions[] = {I18N.get(StrId::STR_CONFIRM)};
   const char* popupTitle = nullptr;
   switch (bodyPlacement) {
     case BodyPlacement::Page:
@@ -59,12 +66,13 @@ void ConfirmationActivity::onEnter() {
       popupTitle = safeBody.c_str();
       break;
   }
-  confirmPopup.show(popupTitle, options, 2, 0, [this](int idx) {
-    ActivityResult res;
-    res.isCancelled = (idx != 1);
-    setResult(std::move(res));
-    finish();
-  });
+  confirmPopup.show(popupTitle, confirmOnly ? confirmOnlyOptions : cancelConfirm, confirmOnly ? 1 : 2, 0,
+                    [this](int idx) {
+                      ActivityResult res;
+                      res.isCancelled = confirmOnly ? (idx != 0) : (idx != 1);
+                      setResult(std::move(res));
+                      finish();
+                    });
 
   requestUpdate(true);
 }

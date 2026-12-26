@@ -36,6 +36,7 @@ class CatalogActivity : public UiListActivity {
   std::string errorMessage, statusMessage;
   size_t downloadProgress = 0, downloadTotal = 0;
   bool cancelDownload = false;
+  bool wifiWasConnected = false;  // pre-existing link: keep it up on exit (v3.19)
 
   virtual void startBrowse() = 0;
   virtual void retryBrowse() { startBrowse(); }

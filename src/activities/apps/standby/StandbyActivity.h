@@ -57,13 +57,41 @@ class StandbyActivity final : public Activity {
   void pumpTimeSync();
   void stopTimeSyncWifi();
   void completeTimeSync();
-  void processFaceTick(bool waitForUpdate);
+  bool processFaceTick(bool waitForUpdate);  // true when it queued a redraw
   bool tryLightSleep(uint32_t idleMs);
 #ifdef SAMOS_LEGACY_PRODUCT
   void openPicturePicker(const std::string& folder = SamStorageLayout::IMAGES);
   bool drewFrame_ = false;  // B/W frames after the first refresh fast
   GfxRenderer::Orientation savedOrientation_ = GfxRenderer::Orientation::Portrait;  // restored on exit
   unsigned long enteredMs_ = 0;                                                     // for the auto power-off
+  // v3.49 standby power: the CST816S touch sleeps (0xA5=0x03) for the
+  // light-sleep slices and wakes by RST pulse on exit / alarm ring;
+  // cumulative awake-but-idle time is capped so a standby that cannot light-sleep
+  // (blocked or failing) powers off instead of draining for hours;
+  // consecutive light-sleep failures back off instead of retrying in a
+  // tight loop; low battery is polled on a slow cadence.
+  bool touchAsleep_ = false;
+  unsigned long standbyAwakeMs_ = 0;
+  unsigned long lastLoopMs_ = 0;
+  uint8_t lightSleepFailStreak_ = 0;
+  unsigned long nextLightSleepAttemptMs_ = 0;
+  unsigned long lastBatteryCheckMs_ = 0;
+  uint8_t diagBlockedShown_ = 0;  // last blocked reason drawn on screen
+  // v3.49 WiFi-off standby (Metalio, replaces the v3.47 modem-sleep /
+  // v3.48 auto-light-sleep standby, which still cost ~3%/h connected):
+  // at the light-sleep idle gate a connected station is snapshot,
+  // disconnected and fully deinitialised so standby runs the verified
+  // v3.46 WiFi-off manual light sleep, with the CST816S touch slept
+  // too. Wake arms a bounded background re-join of the snapshot SSID
+  // (NetworkStartup standby restore). wifiDisconnectedForStandby_
+  // records that this Standby did the disconnect (diag "WiFi-off");
+  // wifiDisconnectDeclined_ latches a disconnect that must not be
+  // retried every loop (no saved credential to restore from, or the
+  // radio would not reach WIFI_MODE_NULL) -- that standby stays awake
+  // under the awake budget instead of stranding the link.
+  bool wifiDisconnectedForStandby_ = false;
+  bool wifiDisconnectDeclined_ = false;
+  bool disconnectWifiForStandby();
 #endif
 
   // Layer a 4-level grayscale refresh on top of the BW image just committed by

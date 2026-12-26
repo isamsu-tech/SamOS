@@ -53,7 +53,14 @@ class Epub {
   bool findContentOpfFile(std::string* contentOpfFile, ZipFile* sharedZip = nullptr) const;
   bool parseContentOpf(BookMetadataCache::BookMetadata& bookMetadata, bool writeSpineEntries = true,
                        bool metadataOnly = false, ZipFile* sharedZip = nullptr);
-  bool generateThumbBmpForCover(int height, const std::string& coverImageHref) const;
+  // coverSearchComplete=false when discovery itself failed (unreadable OPF,
+  // protection unavailable) rather than finding no cover; such failures must
+  // not write the versioned failure marker.
+  bool generateThumbBmpForCover(int height, const std::string& coverImageHref, bool coverSearchComplete = true) const;
+  // Cached coverItemHref, re-reading the OPF when it is empty (older caches
+  // predate the guide/first-spine fallback); TXT/MD look for a same-name
+  // companion image afresh so one added after indexing is picked up.
+  std::string resolveCoverItemHref(bool* coverSearchComplete = nullptr);
   bool openProtection();
   bool parseTocNcxFile(ZipFile* sharedZip = nullptr) const;
   bool parseTocNavFile(ZipFile* sharedZip = nullptr) const;
@@ -85,10 +92,10 @@ class Epub {
   std::string getCoverOverridePath() const;
   bool hasCoverOverride() const;
   std::string getCoverBmpPath(bool cropped = false, bool originalThresholds = false) const;
-  bool generateCoverBmp(bool cropped = false, bool originalThresholds = false) const;
+  bool generateCoverBmp(bool cropped = false, bool originalThresholds = false);
   std::string getThumbBmpPath() const;
   std::string getThumbBmpPath(int height) const;
-  bool generateThumbBmp(int height) const;
+  bool generateThumbBmp(int height);
   // Locate the cover without building spine, TOC, or reading caches.
   bool generateThumbBmpFromSource(int height);
   uint8_t* readItemContentsToBytes(const std::string& itemHref, size_t* size = nullptr,

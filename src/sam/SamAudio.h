@@ -28,10 +28,24 @@ struct AudioEntry {
 };
 
 enum class PlayState : uint8_t { Idle, Playing, Paused };
-enum class PlayKind : uint8_t { None, Music, Recording, Tone };
+// Why playback last paused (v3.36, shown on the music page so one
+// photo separates a user/AVRCP pause from a dead I2S clock):
+// User = on-device tap/key, Avrcp = headphone button, I2sTimeout =
+// mid-stream write timeout, PrimeTimeout = prime silence never
+// queued, Disconnect = module DISCONNECT line / proven fake link.
+enum class PauseReason : uint8_t { None, User, Avrcp, I2sTimeout, PrimeTimeout, Disconnect, Other };
+enum class PlayKind : uint8_t { None, Music, Recording, Tone, Radio };
 enum class ToneKind : uint8_t { FocusDone, BreakDone, AllDone };
 // Playlist advance policy, persisted as SETTINGS.samMusicLoop.
 enum class LoopMode : uint8_t { Sequential = 0, LoopAll = 1, LoopOne = 2, Shuffle = 3 };
+
+// minimp3's per-frame scratch is a single compile-time hook in
+// SamAudio.cpp (MINIMP3_SCRATCH_ALLOC). Local music decodes on the
+// playback task; the radio worker (v3.40, HLS MP3) decodes on its own
+// task, so it registers its own PSRAM scratch + task handle here and
+// the hook hands each task its own buffer -- the two decoders can
+// never share scratch even if a wedged radio worker outlives stop().
+void registerRadioMp3Scratch(void* scratch, void* taskHandle);
 
 class SamAudio {
  public:
@@ -70,12 +84,32 @@ class SamAudio {
   // the persisted volume setting is not changed and the next play
   // re-applies it.
   bool playPath(const std::string& path, PlayKind kind, int index, uint8_t minVolume = 0);
-  void pause();
+  // Network radio station (v3.38): AAC/HLS stream via SamRadio,
+  // same speaker/headphone route as music. Pause stops the live
+  // stream (station kept); resume reconnects. Next/previous switch
+  // station. currentIndex() is the station index while kind==Radio.
+  bool playRadio(const std::string& name, const std::string& url, int index);
+  void pause(PauseReason reason = PauseReason::User);
   bool resume();
-  void togglePlayPause();
+  // origin tags a pause caused by this toggle (AVRCP from main.cpp);
+  // on-device taps keep the User default.
+  void togglePlayPause(PauseReason origin = PauseReason::User);
+  PauseReason lastPauseReason() const { return lastPauseReason_; }
+  const char* pauseReasonText() const;  // zh-TW label, "" when None
   // Stops playback and releases the speaker (next play re-runs the module
   // setup, ~700 ms). Pause keeps the module claimed for a fast resume.
   void stopPlayback();
+  // User-initiated next/previous while paused/stopped only cues the
+  // track (loaded, position 0, state Paused) and waits for play;
+  // while playing it keeps playing. Automatic advance
+  // (userInitiated=false, track ended) always plays.
+  // Seek within the current music track to fractionX10000/10000 of its
+  // duration. Playing: jumps and keeps playing. Paused/cued: jumps and
+  // stays paused at the new position. MP3 seeks by byte fraction
+  // (frame-accurate for CBR, approximate for VBR -- duration itself is
+  // estimated from the first frame's bitrate); WAV seeks exactly.
+  // Returns false when there is no current music track/duration.
+  bool seekToFraction(int fractionX10000);
   bool nextTrack(bool userInitiated);
   bool previousTrack();
   PlayState state() const { return state_.load(std::memory_order_acquire); }
@@ -102,7 +136,12 @@ class SamAudio {
   bool startRecording();
   // Finalizes the WAV header and saves; savedPath receives the file path.
   bool stopRecording(std::string& savedPath);
+  // Pauses capture without closing the WAV: the mic keeps draining (I2S
+  // clock stays up) but samples are discarded, so resume continues the
+  // same file with no silent gap. No-op when not recording.
+  void toggleRecordingPause();
   bool isRecording() const { return recording_.load(std::memory_order_acquire); }
+  bool isRecordingPaused() const { return recordingPaused_.load(std::memory_order_acquire); }
   uint32_t recordMs() const;
   int recordLevel() const;  // 0..100 recent peak, decaying
   std::string recordingName() const { return recordName_; }
@@ -126,6 +165,7 @@ class SamAudio {
 
  private:
   SamAudio() = default;
+  bool cueTrack(int index);  // load track without playing (paused at 0)
   struct Impl;
   // All decoder/task state lives in the .cpp behind a function-local
   // singleton so this header stays free of SDK audio types.
@@ -137,9 +177,34 @@ class SamAudio {
   PlayKind kind_ = PlayKind::None;
   int currentIndex_ = -1;
   std::string currentPath_;
+  std::string radioName_;
+  std::string radioUrl_;
   std::string recordName_;
   std::atomic<bool> recording_{false};
+  std::atomic<bool> recordingPaused_{false};
   std::string lastError_;
+  uint32_t playStartedMs_ = 0;        // last playPath/resume start (v3.19)
+  int consecutiveInstantEnds_ = 0;    // tracks ending ~instantly in a row
+  // Route-loss pause (v3.20): playback instant-ended while the
+  // headphone route was connected/recovering, so update() paused on
+  // the current track instead of skipping/cancelling reconnect.
+  // Auto-resumes when a NEW connect generation arrives; a user play
+  // press instead forces speaker restore (routeSuspect_).
+  bool routeLostPaused_ = false;
+  bool routeSuspect_ = false;
+  uint32_t routeLostGeneration_ = 0;
+  uint32_t busConnectGeneration_ = 0;  // connect generation the I2S bus was built under (v3.29)
+  PauseReason lastPauseReason_ = PauseReason::None;
+  // Fake-link recovery (v3.36): abnormal end while Connected, then
+  // the user's manual play press rebuilt the bus under the SAME
+  // generation once. If that attempt also ends abnormally, the link
+  // is proven fake: restore speaker mode over Connected and resume
+  // on speaker. Bounded to this one manual-press episode; no
+  // auto-reconnect, no loop.
+  bool suspectRecoveryPending_ = false;
+  uint32_t suspectRecoveryGeneration_ = 0;
+  void rebuildBusForHeadphoneRoute(bool forceSameGeneration = false);
+  bool playbackOkNoted_ = false;  // notePlaybackOk sent for this play start
 
   friend struct SamAudioAccess;
 };

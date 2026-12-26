@@ -109,7 +109,11 @@ class BookMetadataCache {
   // spine" apart from a usable TOC and fall back to the NCX.
   uint16_t validTocCount = 0;
 
-  static constexpr uint16_t LARGE_SPINE_THRESHOLD = 400;
+  // Below this, createTocEntry resolves each TOC href by scanning the spine
+  // tmp file: O(spine x toc) unbuffered SD reads. Chapter-spine TXT books
+  // routinely carry 100+ spines, so the exact-hash index (16 B/spine,
+  // transient) must engage far earlier than the old 400.
+  static constexpr uint16_t LARGE_SPINE_THRESHOLD = 64;
   // ponytail: cap the optimization; larger books fall back to SD reads.
   static constexpr uint16_t MAX_CUMULATIVE_SIZE_CACHE_ITEMS = 1024;
 

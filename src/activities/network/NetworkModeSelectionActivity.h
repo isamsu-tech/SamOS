@@ -19,7 +19,10 @@ enum class NetworkMode { JOIN_NETWORK, CONNECT_CALIBRE, CREATE_HOTSPOT, USB_DRIV
  */
 class NetworkModeSelectionActivity final : public UiListActivity {
  public:
-  explicit NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput);
+  // wifiOrHotspotOnly (storage network transfer): list Join Network and
+  // Create Hotspot only, hiding Connect to Calibre and USB Drive.
+  explicit NetworkModeSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                        bool wifiOrHotspotOnly = false);
 
 #if FREEINK_CAP_USB_MSC
   static constexpr int MENU_ITEM_COUNT = 4;
@@ -31,6 +34,10 @@ class NetworkModeSelectionActivity final : public UiListActivity {
   void onCancel();
 
  private:
+  bool wifiOrHotspotOnly = false;
+  int visibleCount() const { return wifiOrHotspotOnly ? 2 : MENU_ITEM_COUNT; }
+  NetworkMode modeForIndex(int index) const;
+
   int listCount() const override;
   void buildScreen(UiScreen& screen) override;
   void activateIndex(int index) override;

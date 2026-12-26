@@ -8,8 +8,8 @@ distributed only as part of SamOS, never sold by themselves.
 | Face | Source | Licence |
 | --- | --- | --- |
 | 思源黑體 Noto Sans TC Medium (default, full subset) + Noto Sans SC Medium fallback glyphs | googlefonts/noto-cjk | OFL 1.1 (`LICENSE-NotoSerifCJK.txt` is the same Noto CJK licence text) |
-| 思源宋體 Noto Serif CJK TC Regular v2.002 | notofonts/noto-cjk (system fonts-noto-cjk `NotoSerifCJK-Regular.ttc`, TC face) | OFL 1.1, `LICENSE-NotoSerifCJK.txt` |
-| 霞鶩文楷 LXGW WenKai TC Medium v1.530 | https://github.com/lxgw/LxgwWenkaiTC/releases/download/v1.530/LXGWWenKaiTC-Medium.ttf (SHA-256 `649efd8516f42d36eacc05480d5dbd2713fb28fbd2bbee8ea76fc40875045c49`), based on Klee One by FONTWORKS | OFL 1.1, `LICENSE-LXGWWenKaiTC.txt` (Copyright 2022-2026 The LXGW WenKai Project Authors) |
+| 粉圓體 jf open 粉圓 2.1 | https://github.com/justfont/open-huninn-font/releases `jf-openhuninn-2.1.ttf` (SHA-256 `9d5bf4932d31fe94c18cd8cfddc98bc1b14ce10f4e354c682179db290a99c825`), derived from Kosugi Maru (MOTOYA) + Varela Round, localized by justfont | OFL 1.1, `LICENSE-huninn.txt` (Reserved Font Names 'open huninn'/'huninn') |
+| 芫荽 Iansui Regular v1.020 (font version string 1.012) | https://github.com/ButTaiwan/iansui/releases/download/v1.020/iansui.zip, `Iansui-Regular.ttf` (SHA-256 `7f1aa62e9dcbf40d0ce41a5d3f1e5ea602e66c295778ac6fefb6b84d8ed08bd5`), derived from Klee One SemiBold by FONTWORKS, adjusted toward Taiwan MOE standard glyphs | OFL 1.1, `LICENSE-Iansui.txt` (Copyright 2025 The Iansui Project Authors) |
 
 Regeneration: `lib/EpdFont/scripts/build-samos-cjk-fonts.py` (default)
 and `lib/EpdFont/scripts/build-samos-ui-fonts.py` (alternates).

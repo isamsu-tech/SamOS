@@ -179,6 +179,16 @@ bool SamTodo::add(const std::string& text, uint32_t nowUnixValue) {
   return true;
 }
 
+bool SamTodo::setTextAt(size_t index, const std::string& text) {
+  if (index >= items_.size()) return false;
+  const std::string cleaned = capText(trim(text));
+  if (cleaned.empty()) return false;
+  if (items_[index].text == cleaned) return true;
+  items_[index].text = cleaned;
+  dirty_ = true;
+  return true;
+}
+
 bool SamTodo::setDoneAt(size_t index, bool done, uint32_t nowUnixValue) {
   if (index >= items_.size()) return false;
   TodoItem& item = items_[index];

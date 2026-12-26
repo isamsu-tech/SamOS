@@ -118,17 +118,43 @@ TEST_F(BookCoverLoaderTest, KeepsLayoutThumbnailSizesIndependent) {
   EXPECT_EQ(cover_stub::epubThumbnailGenerations, 3);
 }
 
-TEST_F(BookCoverLoaderTest, PreservesCoverlessEpubMarker) {
+TEST_F(BookCoverLoaderTest, CoverlessEpubWritesVersionedFailureMarkerNotEmptyThumb) {
   writeBook("/coverless.epub");
   bool generated = true;
   EXPECT_TRUE(BookCoverLoader::ensureThumbnail("/coverless.epub", 226, &generated).empty());
   EXPECT_FALSE(generated);
   EXPECT_EQ(cover_stub::epubThumbnailGenerations, 1);
-  ASSERT_TRUE(std::filesystem::exists(hostPath("/.crosspoint/epub/thumb_226.bmp")));
-  EXPECT_EQ(std::filesystem::file_size(hostPath("/.crosspoint/epub/thumb_226.bmp")), 0U);
+  // No empty thumb left behind; the versioned marker records the failure so
+  // the book is not re-parsed on every visit.
+  EXPECT_FALSE(std::filesystem::exists(hostPath("/.crosspoint/epub/thumb_226.bmp")));
+  EXPECT_TRUE(std::filesystem::exists(hostPath("/.crosspoint/epub/thumb_226.bmp.failv2")));
 
   EXPECT_TRUE(BookCoverLoader::ensureThumbnail("/coverless.epub", 226, &generated).empty());
   EXPECT_EQ(cover_stub::epubThumbnailGenerations, 1);
+}
+
+TEST_F(BookCoverLoaderTest, RetriesLegacyEmptyThumbMarker) {
+  writeBook("/book.epub");
+  Storage.mkdir("/.crosspoint/epub");
+  {
+    std::ofstream output(hostPath("/.crosspoint/epub/thumb_226.bmp"), std::ios::binary | std::ios::trunc);
+  }
+  bool generated = false;
+  EXPECT_EQ(BookCoverLoader::ensureThumbnail("/book.epub", 226, &generated), "/.crosspoint/epub/thumb_226.bmp");
+  EXPECT_TRUE(generated);
+  EXPECT_EQ(cover_stub::epubThumbnailGenerations, 1);
+}
+
+TEST_F(BookCoverLoaderTest, GeneratesTxtAndMarkdownThumbnails) {
+  writeBook("/notes.txt");
+  bool generated = false;
+  EXPECT_EQ(BookCoverLoader::ensureThumbnail("/notes.txt", 226, &generated), "/.crosspoint/epub/thumb_226.bmp");
+  EXPECT_TRUE(generated);
+
+  writeBook("/notes.md");
+  generated = false;
+  EXPECT_EQ(BookCoverLoader::ensureThumbnail("/notes.md", 146, &generated), "/.crosspoint/epub/thumb_146.bmp");
+  EXPECT_TRUE(generated);
 }
 
 TEST_F(BookCoverLoaderTest, UsesOverrideAfterInternalEpubCoverFails) {
@@ -151,7 +177,7 @@ TEST_F(BookCoverLoaderTest, PrefersInternalEpubCoverOverOverride) {
   EXPECT_EQ(cover_stub::overrideConversions, 0);
 }
 
-TEST_F(BookCoverLoaderTest, RetriesEmptyMarkerWhenOverrideAppears) {
+TEST_F(BookCoverLoaderTest, RetriesFailureMarkerWhenOverrideAppears) {
   writeBook("/coverless.epub");
   bool generated = true;
   EXPECT_TRUE(BookCoverLoader::ensureThumbnail("/coverless.epub", 226, &generated).empty());
@@ -163,7 +189,7 @@ TEST_F(BookCoverLoaderTest, RetriesEmptyMarkerWhenOverrideAppears) {
   EXPECT_EQ(cover_stub::overrideConversions, 1);
 }
 
-TEST_F(BookCoverLoaderTest, IgnoresInvalidOverrideAfterEmptyMarker) {
+TEST_F(BookCoverLoaderTest, IgnoresInvalidOverrideAfterFailureMarker) {
   writeBook("/coverless.epub");
   EXPECT_TRUE(BookCoverLoader::ensureThumbnail("/coverless.epub", 226).empty());
   writeOverride({'n', 'o', 't', '-', 'a', 'n', '-', 'i', 'm', 'a', 'g', 'e'});
@@ -197,14 +223,14 @@ TEST_F(BookCoverLoaderTest, GeneratesFullCoverAndMetadata) {
   std::string title;
   std::string author = "stale";
   bool generated = false;
-  EXPECT_EQ(BookCoverLoader::ensureFullCover("/notes.txt", &title, &author, &generated), "/.crosspoint/txt/cover.bmp");
+  EXPECT_EQ(BookCoverLoader::ensureFullCover("/notes.txt", &title, &author, &generated), "/.crosspoint/epub/cover.bmp");
   EXPECT_TRUE(generated);
   EXPECT_EQ(title, "Text title");
   EXPECT_TRUE(author.empty());
   EXPECT_EQ(cover_stub::fullCoverGenerations, 1);
 
   generated = true;
-  EXPECT_EQ(BookCoverLoader::ensureFullCover("/notes.txt", &title, &author, &generated), "/.crosspoint/txt/cover.bmp");
+  EXPECT_EQ(BookCoverLoader::ensureFullCover("/notes.txt", &title, &author, &generated), "/.crosspoint/epub/cover.bmp");
   EXPECT_FALSE(generated);
   EXPECT_EQ(cover_stub::fullCoverGenerations, 1);
 }

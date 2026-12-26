@@ -51,7 +51,8 @@ enum class ErrorCode : uint8_t {
 struct Snapshot {
   Phase phase = Phase::Idle;
   std::string activationCode;  // 6 digits while Activating
-  std::string userText;        // last STT result
+  std::string userText;        // last STT result / typed text
+  uint32_t userTurnSeq = 0;    // ++ per user turn (repeat text still archives)
   std::string assistantText;   // current/last TTS sentences
   ErrorCode error = ErrorCode::None;
   std::string errorDetail;
@@ -79,6 +80,17 @@ class Client {
   // first if needed, interrupting TTS playback), held=false ends the
   // utterance. Level-triggered; call every UI loop with the current state.
   void setTalkHeld(bool held) { talkHeld_.store(held, std::memory_order_release); }
+  // Queues typed text for the worker, which sends it as a
+  // listen/detect message (the protocol's text-input path) once the
+  // session is up; if the session is down it triggers one reconnect
+  // attempt and sends after connecting. Latest text wins over an
+  // unsent one. Returns false for empty/whitespace text or when the
+  // worker is not running.
+  bool sendText(std::string text);
+  bool hasPendingText() const {
+    std::lock_guard<std::mutex> lock(pendingTextMutex_);
+    return !pendingText_.empty();
+  }
   // Drop the current connection and run the connect flow again (tap on
   // the status area / after Wi-Fi selection returns).
   void requestReconnect() { reconnect_.store(true, std::memory_order_release); }
@@ -103,6 +115,15 @@ class Client {
 
   mutable std::mutex snapshotMutex_;
   Snapshot snapshot_;
+
+  // Typed text waiting for the worker (UI writes, worker takes).
+  // pendingTextGen_ lets the worker's error wait trigger exactly one
+  // reconnect attempt per queued text instead of spinning.
+  mutable std::mutex pendingTextMutex_;
+  std::string pendingText_;
+  std::atomic<uint32_t> pendingTextGen_{0};
+  bool takePendingText(std::string& out);
+  void clearPendingText();
 
   void publish(const Snapshot& snap);
   void workerMain();

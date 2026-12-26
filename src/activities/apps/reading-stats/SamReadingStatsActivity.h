@@ -6,7 +6,7 @@
 #include "activities/UiListActivity.h"
 
 // SamOS reading statistics: one page, no menu. Today against the daily goal with
-// the logo's dog reacting to it, this week's days, three totals and one small fact
+// the sheep reading beside it, this week's days, three totals and one small fact
 // that changes daily, all from ReadingStatsStore.
 class SamReadingStatsActivity final : public UiListActivity {
  public:

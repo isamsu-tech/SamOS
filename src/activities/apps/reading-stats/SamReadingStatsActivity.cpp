@@ -157,7 +157,7 @@ void SamReadingStatsActivity::buildScreen(UiScreen& screen) {
   const uint64_t goalMs = std::max<uint64_t>(kMinuteMs, getDailyReadingGoalMs());
   const bool reached = todayMs >= goalMs;
 
-  // Today: the dog reacts to the day's reading.
+  // Today: the sheep reading beside the day's progress.
   const int heroHeight = std::max(kSamMascotSize, smallHeight * 2 + titleHeight + gap * 2) + pad * 2;
   const auto hero = screen.takeTop(heroHeight, gap);
   SamPageUi::card(target, hero, false);

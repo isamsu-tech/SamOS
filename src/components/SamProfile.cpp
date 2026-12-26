@@ -179,15 +179,15 @@ void drawAvatar(const GfxRenderer& renderer, const Rect& rect) {
 }
 
 void drawCard(UiScreen& screen, const GfxRenderer& renderer, freeink::ui::Rect rect, freeink::ui::ActionId action,
-              int value) {
+              int value, int avatarSize) {
   namespace fui = freeink::ui;
   const auto& theme = screen.theme();
   auto& target = screen.target();
   const int gap = std::max<int>(12, theme.spaceSm);
   const int pad = gap + gap / 2;
   SamPageUi::card(target, rect, false);
-  const int size = std::max(0, rect.height - pad * 2);
-  drawAvatar(renderer, Rect{rect.x + pad, rect.y + pad, size, size});
+  const int size = avatarSize > 0 ? std::min<int>(avatarSize, rect.height) : std::max<int>(0, rect.height - pad * 2);
+  drawAvatar(renderer, Rect{rect.x + pad, rect.y + (rect.height - size) / 2, size, size});
   const int bodyHeight = target.lineHeight(theme.bodyText.font);
   const int smallHeight = target.lineHeight(theme.smallText.font);
   const int x = rect.x + pad * 2 + size;
