@@ -313,6 +313,14 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   // on one face -- both call this function.
   const int effectiveFontId = resolveFontFamilyId(fontId);
 
+  // Size-preferred ids (setSizePreferredFont) keep their bound face for
+  // the whole run; missing glyphs are filled per codepoint from the
+  // fallback chain at draw/measure time instead of shrinking the run
+  // to a smaller full-coverage tail face.
+  if (std::find(sizePreferredFontIds_.begin(), sizePreferredFontIds_.end(), fontId) != sizePreferredFontIds_.end()) {
+    return effectiveFontId;
+  }
+
   // Fallbacks stay keyed by the requested id; for a rebound id the entry names the
   // built-in family, which is exactly what the SD face should fall back to.
   const auto fbIt = fallbackFontMap_.find(fontId);
@@ -378,6 +386,42 @@ int GfxRenderer::resolveTextFontId(const int fontId, const char* text, const Epd
   }
   return effectiveFontId;
 #endif
+}
+
+const EpdGlyph* GfxRenderer::fallbackGlyphFor(const int fontId, const int resolvedFontId, const uint32_t cp,
+                                              const EpdFontFamily::Style style,
+                                              const EpdFontFamily** const glyphFont) const {
+  // Breadth-first over the fallback chains of the requested and resolved
+  // ids (eight ids bound the registered UI/SD chain; duplicates break
+  // cycles), same candidate order drawText used inline before v3.13.
+  std::array<int, 8> queue{fontId, resolvedFontId};
+  size_t qCount = fontId == resolvedFontId ? 1 : 2;
+  std::array<int, 8> fallbackIds{};
+  size_t fallbackCount = 0;
+  for (size_t i = 0; i < qCount; ++i) {
+    const auto chain = fallbackFontMap_.find(queue[i]);
+    if (chain == fallbackFontMap_.end()) continue;
+    for (const int id : chain->second) {
+      if (id == 0 || id == resolvedFontId) continue;
+      if (std::find(queue.begin(), queue.begin() + qCount, id) == queue.begin() + qCount && qCount < queue.size()) {
+        queue[qCount++] = id;
+      }
+      if (std::find(fallbackIds.begin(), fallbackIds.begin() + fallbackCount, id) ==
+              fallbackIds.begin() + fallbackCount &&
+          fallbackCount < fallbackIds.size()) {
+        fallbackIds[fallbackCount++] = id;
+      }
+    }
+  }
+  for (size_t i = 0; i < fallbackCount; ++i) {
+    const auto fbIt = fontMap.find(fallbackIds[i]);
+    if (fbIt == fontMap.end()) continue;
+    if (const EpdGlyph* glyph = fbIt->second.getGlyph(cp, style)) {
+      if (glyphFont) *glyphFont = &fbIt->second;
+      return glyph;
+    }
+  }
+  return nullptr;
 }
 
 void GfxRenderer::prewarmFallbackText(const int fontId, const TextGetter getter, const void* ctx,
@@ -1032,6 +1076,23 @@ int GfxRenderer::getTextWidth(const int fontId, const char* text, const EpdFontF
 
   if (resolvedFontId != fontId) ensureSdGlyphsResident(resolvedFontId, renderedText, style, true);
 
+#ifdef SAMOS_PRODUCT
+  // getTextDimensions knows only the resolved face: a character it lacks
+  // but the fallback chain covers (drawn for real by drawText) would
+  // measure as the wider placeholder box, skewing centering/truncation
+  // (music titles). Advance width matches what drawText lays out.
+  {
+    const char* cursor = renderedText;
+    uint32_t cp;
+    while ((cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&cursor)))) {
+      if (missingGlyph::isCombining(cp)) continue;
+      if (!fontIt->second.getGlyph(cp, style) && fallbackGlyphFor(fontId, resolvedFontId, cp, style)) {
+        return getTextAdvanceX(fontId, text, style, 0, baseDir);
+      }
+    }
+  }
+#endif
+
   int w = 0, h = 0;
   fontIt->second.getTextDimensions(renderedText, &w, &h, style);
   return w;
@@ -1052,7 +1113,9 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
   }
 
   const uint8_t activeSyntheticBoldPixels =
-      syntheticBoldPixels != 0 && (style & EpdFontFamily::BOLD) != 0 ? syntheticBoldPixels : 0;
+      syntheticBoldPixels != 0 && (syntheticBoldAllText_ || (style & EpdFontFamily::BOLD) != 0)
+          ? syntheticBoldPixels
+          : 0;
   const auto renderStyle =
       activeSyntheticBoldPixels != 0
           ? static_cast<EpdFontFamily::Style>(static_cast<uint8_t>(style) & ~static_cast<uint8_t>(EpdFontFamily::BOLD))
@@ -1091,36 +1154,6 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
     return;
   }
   const auto& font = fontIt->second;
-
-#ifdef SAMOS_PRODUCT
-  // Per-codepoint fallback candidates (v2.3): whole-run resolution picks
-  // the face missing the fewest glyphs, which can still lack a common
-  // character (e.g. 萬) when another character in the run is rare. Any
-  // glyph the chosen face lacks is then drawn from the first chain face
-  // that has it, instead of a missing-glyph box.
-  std::array<int, 8> fallbackIds{};
-  size_t fallbackCount = 0;
-  {
-    std::array<int, 8> queue{fontId, resolvedFontId};
-    size_t qCount = fontId == resolvedFontId ? 1 : 2;
-    for (size_t i = 0; i < qCount; ++i) {
-      const auto chain = fallbackFontMap_.find(queue[i]);
-      if (chain == fallbackFontMap_.end()) continue;
-      for (const int id : chain->second) {
-        if (id == 0 || id == resolvedFontId) continue;
-        if (std::find(queue.begin(), queue.begin() + qCount, id) == queue.begin() + qCount &&
-            qCount < queue.size()) {
-          queue[qCount++] = id;
-        }
-        if (std::find(fallbackIds.begin(), fallbackIds.begin() + fallbackCount, id) ==
-                fallbackIds.begin() + fallbackCount &&
-            fallbackCount < fallbackIds.size()) {
-          fallbackIds[fallbackCount++] = id;
-        }
-      }
-    }
-  }
-#endif
 
   const char* textCursor = renderedText;
   uint32_t cp;
@@ -1164,18 +1197,15 @@ void GfxRenderer::drawText(const int fontId, const int x, const int y, const cha
 
     bool missing = glyph == nullptr;
 #ifdef SAMOS_PRODUCT
+    // Per-codepoint fallback (v2.3): whole-run resolution picks the face
+    // missing the fewest glyphs, which can still lack a common character
+    // (e.g. 萬) when another character in the run is rare. Draw such a
+    // glyph from the first chain face that has it instead of a box.
     const EpdFontFamily* glyphFont = &font;
     if (missing) {
-      for (size_t fi = 0; fi < fallbackCount; ++fi) {
-        const auto fbIt = fontMap.find(fallbackIds[fi]);
-        if (fbIt == fontMap.end()) continue;
-        const EpdGlyph* fbGlyph = fbIt->second.getGlyph(cp, renderStyle);
-        if (fbGlyph) {
-          glyph = fbGlyph;
-          glyphFont = &fbIt->second;
-          missing = false;
-          break;
-        }
+      if (const EpdGlyph* fbGlyph = fallbackGlyphFor(fontId, resolvedFontId, cp, renderStyle, &glyphFont)) {
+        glyph = fbGlyph;
+        missing = false;
       }
     }
 #endif
@@ -2948,7 +2978,17 @@ int GfxRenderer::getTextAdvanceX(int fontId, const char* text, EpdFontFamily::St
     cp = font.applyLigatures(cp, text, style);
 
     const EpdGlyph* glyph = font.getGlyph(cp, style);
-    const bool missing = glyph == nullptr;
+    bool missing = glyph == nullptr;
+#ifdef SAMOS_PRODUCT
+    // Measure a per-codepoint fallback glyph at its real advance, not the
+    // placeholder box drawText no longer draws for it (v3.13).
+    if (missing) {
+      if (const EpdGlyph* fbGlyph = fallbackGlyphFor(fontId, resolvedFontId, cp, style)) {
+        glyph = fbGlyph;
+        missing = false;
+      }
+    }
+#endif
     // Differential rounding: snap (previous advance + current kern) together,
     // matching drawText so measurement and rendering agree exactly.
     if (prevCp != 0) {
@@ -3029,9 +3069,19 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     return;
   }
 
+  // Same synthetic-bold rule as drawText(); vertical reader text was
+  // previously never dilated at all.
+  const uint8_t activeSyntheticBoldPixels =
+      syntheticBoldPixels != 0 && (syntheticBoldAllText_ || (style & EpdFontFamily::BOLD) != 0)
+          ? syntheticBoldPixels
+          : 0;
+  const auto renderStyle =
+      activeSyntheticBoldPixels != 0
+          ? static_cast<EpdFontFamily::Style>(static_cast<uint8_t>(style) & ~static_cast<uint8_t>(EpdFontFamily::BOLD))
+          : style;
   // Route CJK-bearing strings to the fallback font (see resolveTextFontId).
-  const int resolvedFontId = resolveTextFontId(fontId, text, style);
-  if (resolvedFontId != fontId) ensureSdGlyphsResident(resolvedFontId, text, style, false);
+  const int resolvedFontId = resolveTextFontId(fontId, text, renderStyle);
+  if (resolvedFontId != fontId) ensureSdGlyphsResident(resolvedFontId, text, renderStyle, false);
   const auto fontIt = fontMap.find(resolvedFontId);
   if (fontIt == fontMap.end()) {
     LOG_ERR("GFX", "Font %d not found", resolvedFontId);
@@ -3058,7 +3108,7 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     // font-native position. Fonts without their glyphs — the built-ins — miss
     // the getGlyph lookup and skip them, as before.
     if (utf8IsCombiningMark(cp) || BidiUtils::isTransparentMark(cp)) {
-      const EpdGlyph* combiningGlyph = font.getGlyph(cp, style);
+      const EpdGlyph* combiningGlyph = font.getGlyph(cp, renderStyle);
       if (!combiningGlyph) continue;
       const auto anchor = combiningMark::anchorFor(cp);
       const int raiseBy =
@@ -3066,31 +3116,43 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
       const int combiningX = x - raiseBy;
       const int combiningY = combiningMark::anchorOverRotated90CW(anchor, lastBaseY, lastBaseLeft, lastBaseWidth,
                                                                   combiningGlyph->left, combiningGlyph->width);
-      renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, combiningX, combiningY, black, style);
+      renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, combiningX, combiningY, black,
+                                                  renderStyle, activeSyntheticBoldPixels);
       continue;
     }
 
 #ifdef ENABLE_CHINESE_VERSION
     const uint32_t sourceCp = cp;
 #endif
-    cp = font.applyLigatures(cp, text, style);
+    cp = font.applyLigatures(cp, text, renderStyle);
 
 #ifdef ENABLE_CHINESE_VERSION
     bool usedReplacement = false;
-    const EpdGlyph* glyph = font.getGlyph(cp, style, &usedReplacement);
+    const EpdGlyph* glyph = font.getGlyph(cp, renderStyle, &usedReplacement);
     if (usedReplacement && fontCacheManager_) {
       fontCacheManager_->reportMissingChineseCodepoint(resolvedFontId, sourceCp);
     }
 #else
-    const EpdGlyph* glyph = font.getGlyph(cp, style);
+    const EpdGlyph* glyph = font.getGlyph(cp, renderStyle);
 #endif
 
-    const bool missing = glyph == nullptr;
+    bool missing = glyph == nullptr;
+#ifdef SAMOS_PRODUCT
+    // Same per-codepoint fallback as drawText (v3.13): vertical text
+    // previously boxed any glyph the whole-run face lacked.
+    const EpdFontFamily* glyphFont = &font;
+    if (missing) {
+      if (const EpdGlyph* fbGlyph = fallbackGlyphFor(fontId, resolvedFontId, cp, renderStyle, &glyphFont)) {
+        glyph = fbGlyph;
+        missing = false;
+      }
+    }
+#endif
     if (prevCp != 0) {
-      const auto kernFP = missing || prevMissing ? 0 : font.getKerning(prevCp, cp, style);
+      const auto kernFP = missing || prevMissing ? 0 : font.getKerning(prevCp, cp, renderStyle);
       lastBaseY -= fp4::toPixel(prevAdvanceFP + kernFP);
     }
-    const EpdGlyph placeholder = missing ? missingGlyph::metrics(font.getData(style)->ascender, cp) : EpdGlyph{};
+    const EpdGlyph placeholder = missing ? missingGlyph::metrics(font.getData(renderStyle)->ascender, cp) : EpdGlyph{};
     if (missing) glyph = &placeholder;
 
     lastBaseLeft = glyph->left;
@@ -3098,7 +3160,13 @@ void GfxRenderer::drawTextRotated90CW(const int fontId, const int x, const int y
     lastBaseTop = glyph->top;
     prevAdvanceFP = glyph->advanceX;  // 12.4 fixed-point
 
-    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x, lastBaseY, black, style);
+#ifdef SAMOS_PRODUCT
+    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, *glyphFont, cp, x, lastBaseY, black, renderStyle,
+                                              activeSyntheticBoldPixels);
+#else
+    renderCharImpl<TextRotation::Rotated90CW>(*this, renderMode, font, cp, x, lastBaseY, black, renderStyle,
+                                              activeSyntheticBoldPixels);
+#endif
     prevCp = cp;
     prevMissing = missing;
   }

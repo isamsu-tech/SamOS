@@ -881,7 +881,11 @@ void FileBrowserActivity::promptDeleteChecked() {
     multiFolder.clear();
     startBatch(BatchKind::Delete, items, "", returnPath, returnIndex, 0);
   };
-  if (!startActivityForResultWith<ConfirmationActivity>(std::move(handler), std::string(heading), std::string())) {
+  // v3.12: one confirmation only, no 取消 option; success returns straight
+  // to the list (finishBatch shows no OK notice for a clean delete).
+  if (!startActivityForResultWith<ConfirmationActivity>(std::move(handler), std::string(heading), std::string(),
+                                                        ConfirmationActivity::BodyPlacement::Page,
+                                                        /*confirmOnly=*/true)) {
     showNotice(StrId::STR_FILE_OPERATION_FAILED);
   }
 }
@@ -1231,6 +1235,9 @@ void FileBrowserActivity::finishBatch(const bool cancelled) {
   // finishEdit marks the library index dirty and force-rescans listings, so
   // the shelf and every cached folder see the move/delete on next entry.
   finishEdit(batchReturnPath, batchReturnIndex);
+  // v3.12: a clean delete goes straight back to the list — no second OK
+  // notice. Cancelled/failed deletes and moves keep their result notice.
+  if (!cancelled && failed == 0 && skipped == 0 && batchKind == BatchKind::Delete) return;
   char body[96];
   if (cancelled) {
     snprintf(body, sizeof(body), tr(STR_SAM_BATCH_CANCELLED), static_cast<unsigned>(done));
@@ -1830,7 +1837,9 @@ void FileBrowserActivity::promptDelete(const std::string& fullPath, const std::s
   };
 
   const std::string heading = tr(STR_DELETE) + std::string("? ");
-  if (!startActivityForResultWith<ConfirmationActivity>(std::move(handler), heading, cleanEntryName(entry))) {
+  if (!startActivityForResultWith<ConfirmationActivity>(std::move(handler), heading, cleanEntryName(entry),
+                                                        ConfirmationActivity::BodyPlacement::Page,
+                                                        /*confirmOnly=*/true)) {
     showNotice(StrId::STR_FILE_OPERATION_FAILED);
   }
 }

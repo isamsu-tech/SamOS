@@ -1,4 +1,5 @@
 #include "EpubReaderActivity.h"
+#include "activities/util/FrontlightPanelActivity.h"
 
 #include <Epub/Page.h>
 #include <Epub/blocks/TextBlock.h>
@@ -60,6 +61,15 @@
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #include "activities/settings/TextSettingsActivity.h"
+#ifdef SAMOS_PRODUCT
+#include "activities/settings/SamTouchZoneActivity.h"
+#include "activities/settings/SamWebDavSyncActivity.h"
+#include "activities/settings/StatusBarSettingsActivity.h"
+#endif
+#include "activities/util/IntervalSelectionActivity.h"
+#ifdef SAMOS_PRODUCT
+#include "activities/util/SamNumberPadActivity.h"
+#endif
 #include "components/FontPreloadView.h"
 #include "util/BookCacheUtils.h"
 #include "util/BookmarkFile.h"
@@ -182,7 +192,7 @@ int readerStatusBarLiftPx(const GfxRenderer& renderer) {
 // height at every UI size, with the body ink bottom (exclusive) flush
 // against the status ink top row: adjacent, never overlapping, and
 // the descender guard in renderBook() is unchanged, so the last line
-// is not clipped. Alternate UI faces (serif/WenKai) put title ink 1 px
+// is not clipped. Alternate UI faces (serif/Iansui) put title ink 1 px
 // higher (+3), but body Han ink bottoms out at lineTop+32 against the
 // guard's extent-37 bound, i.e. at least 5 px inside the bound, so
 // real ink still clears it. The status bar itself does not move: its
@@ -286,7 +296,11 @@ void moveFinishedBookToReadFolder(const std::string& srcPath, const std::string&
 
 int getChapterTocIndex(const Epub& epub, const int spineIndex, std::optional<uint32_t> visibleOffset,
                        uint8_t* chapterProgress = nullptr) {
-  if (Txt::isTxtOrMd(epub.getPath()) && visibleOffset) {
+  // Chapter-spine TXT (v3.6): the spine IS the chapter, so its TOC index
+  // is authoritative and the visible offset is spine-local -- feeding it
+  // to the whole-book txt-map lookup would resolve the wrong chapter.
+  // Single-spine TXT/MD keeps the offset lookup.
+  if (Txt::isTxtOrMd(epub.getPath()) && visibleOffset && epub.getSpineItemsCount() <= 1) {
     const int index = Txt::tocIndexForPosition(epub.getPath(), epub.getCachePath(), *visibleOffset, chapterProgress);
     if (index >= 0 && index < epub.getTocItemsCount()) return index;
   }
@@ -457,6 +471,7 @@ bool EpubReaderActivity::updateChapterBuild() {
   // page being read: a start failure blocks idle work for this spine
   // silently rather than going through handleBuildFailure().
   if (idlePrebuild && idleMs >= IDLE_PREBUILD_CATCHUP_AFTER_MS && !section->isBuilding() && section->isPartial() &&
+      static_cast<int>(section->pageCount) < section->currentPage + IDLE_PREBUILD_MAX_AHEAD_PAGES &&
       buildViewportWidth > 0 && ESP.getFreeHeap() >= 64 * 1024 && ESP.getMaxAllocHeap() >= 24 * 1024) {
     const ReaderRenderSpec buildSpec = effectiveRenderSpec(buildViewportWidth, buildViewportHeight);
     prepareChapterBuild();
@@ -506,10 +521,12 @@ bool EpubReaderActivity::updateChapterBuild() {
     if (builtOrReadable < section->currentPage + buildWindow) return true;
     // Idle prebuild: past the window only while the reader is idle (see
     // above), building toward spine completion so a later chapter/percent
-    // jump finds its target already laid out. Deliberately absent from
-    // backgroundBuildWanted(): the loop keeps its power-saving delay and
-    // downclock between idle slices, and auto-sleep is not deferred.
-    if (idlePrebuild) return true;
+    // jump finds its target already laid out. v3.5: counted in
+    // backgroundBuildWanted() so slices run back-to-back at full clock;
+    // auto-sleep is not deferred (activity time is input-driven). v3.6:
+    // capped IDLE_PREBUILD_MAX_AHEAD_PAGES ahead (see header) so a giant
+    // spine does not keep the whole session competing with layout.
+    if (idlePrebuild && builtOrReadable < section->currentPage + IDLE_PREBUILD_MAX_AHEAD_PAGES) return true;
     // Unresolved restore: the 48-page window around the fallback page
     // must not cap the build short of the saved position.
     return unresolvedRestore_ && restoreTargetPage_ >= 0 &&
@@ -565,6 +582,8 @@ bool EpubReaderActivity::updateChapterBuild() {
       }
       ++builtThisTick;
       if (section->isBuildComplete()) {
+        LOG_DBG("PERF", "Spine build complete spine=%d pages=%d idle=%d", currentSpineIndex, section->pageCount,
+                idleOnly);
         finishPercentBuildInBackground_ = false;
         prebuildAfterJump_ = false;
         if (applyDeferredReposition()) requestUpdate();
@@ -772,6 +791,10 @@ bool EpubReaderActivity::loadBook() {
     return false;
   }
   epub = std::move(loadedEpub);
+  // v3.5 measurement: same-book open timing vs stock (first open indexes,
+  // later opens hit book.bin/CSS/section caches).
+  LOG_DBG("PERF", "Book load spine=%d toc=%d uncached=%d in %lums", epub->getSpineItemsCount(),
+          epub->getTocItemsCount(), uncached, millis() - progressState.startMs);
 
   ImageBlock::clearSessionRenderFailures();
   ImageBlock::setExtractor(epub.get(), [](void* ctx, const char* src, const char* dest, CancelCheck cancellation) {
@@ -1311,9 +1334,18 @@ EpubReaderActivity::ForegroundBuildResult EpubReaderActivity::runForegroundBuild
         break;
       }
     }
-    // Stall only, no absolute cap (v2.7): a watermark that keeps advancing
-    // is a large jump making progress, not a hang -- the old 120 s cap
-    // failed every jump more than ~10 chapters past the partial watermark.
+    // Foreground budget (v3.6, see header): once something readable
+    // exists, stop holding the popup and let the caller show it while the
+    // background build finishes to the retained target. With nothing
+    // built yet there is no fallback page, so only the stall guard below
+    // bounds the wait for the first page.
+    if (now - buildStartMs >= FOREGROUND_BUILD_BUDGET_MS && section->pageCount > 0) {
+      LOG_DBG("ERS", "Foreground build (%s) budget reached: page %d/%d bytes %u/%u in %lums; deferring", stage,
+              section->currentPage, section->pageCount, static_cast<unsigned>(section->buildBytesConsumed()),
+              static_cast<unsigned>(section->buildTotalBytes()), now - buildStartMs);
+      stoppedEarly = true;
+      break;
+    }
     if (now - lastProgressMs >= FOREGROUND_BUILD_STALL_MS) {
       LOG_ERR("ERS", "Foreground build (%s) stalled: page %d/%d bytes %u/%u in %lums", stage, section->currentPage,
               section->pageCount, static_cast<unsigned>(section->buildBytesConsumed()),
@@ -1474,6 +1506,13 @@ void EpubReaderActivity::openFootnoteSelect(const bool reopenMenuOnCancel) {
 }
 
 void EpubReaderActivity::loop() {
+  if (pendingLineSpacingEditor >= 0 && !overlayPopup.isActive()) {
+    const int mode = pendingLineSpacingEditor;
+    pendingLineSpacingEditor = -1;
+    openLineSpacingEditor(mode);
+    return;
+  }
+  if (samAutoPageTurnRequested()) { samAutoPageTurnRequested() = false; toggleAutoPageTurn(pageTurnRate); }
   if (loadFailurePopup.isActive()) {
     loadFailurePopup.handleInput(mappedInput, [this] { requestUpdate(); });
     return;
@@ -2241,6 +2280,88 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       requestUpdate();
       break;
     }
+#ifdef SAMOS_PRODUCT
+    case EpubReaderMenuActivity::MenuAction::WEBDAV_SYNC: {
+      // Persist the live position first so the upload carries it; the
+      // sync screen silent-restarts back into this book afterwards
+      // (reclaiming the TLS heap), which is also how a newer remote
+      // position gets applied -- progress.bin is re-read on open.
+      // Only when it changed since the last save: rewriting the same
+      // position refreshes progress.bin's mtime to sync time, and the
+      // sync's both-moved timestamp comparison then always judges the
+      // reader newer than the phone's real reading.
+      if (section && (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
+                      section->estimatedTotalPages() != lastSavedPageCount)) {
+        if (saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
+          lastSavedSpineIndex = currentSpineIndex;
+          lastSavedPage = section->currentPage;
+          lastSavedPageCount = section->estimatedTotalPages();
+        }
+      }
+      startActivityForResultWith<SamWebDavSyncActivity>(
+          [this](const ActivityResult&) {
+            READING_STATS.resumeSession();
+            openReaderMenu();
+          },
+          true);
+      break;
+    }
+    case EpubReaderMenuActivity::MenuAction::MUSIC: {
+      // Push the music page over this reader (never replace it): Back on
+      // the music page pops straight back to this exact page/section, and
+      // playback keeps running either way (邊讀邊聽). Persist the live
+      // position first -- changed-only, same guard as WEBDAV_SYNC so an
+      // unchanged position does not refresh progress.bin's mtime -- so the
+      // music page's ‹讀書 entry, which reopens the most recent book,
+      // also lands on the current page instead of a stale saved one.
+      if (section && (currentSpineIndex != lastSavedSpineIndex || section->currentPage != lastSavedPage ||
+                      section->estimatedTotalPages() != lastSavedPageCount)) {
+        if (saveProgress(currentSpineIndex, section->currentPage, section->estimatedTotalPages())) {
+          lastSavedSpineIndex = currentSpineIndex;
+          lastSavedPage = section->currentPage;
+          lastSavedPageCount = section->estimatedTotalPages();
+        }
+      }
+      activityManager.pushMusic();
+      break;
+    }
+    case EpubReaderMenuActivity::MenuAction::TOUCH_ZONES: {
+      startActivityForResultWith<SamTouchZoneActivity>([this](const ActivityResult&) {
+        READING_STATS.resumeSession();
+        // SamTouchZoneActivity forces Portrait on enter/render and never
+        // restores it, so put the renderer back to the reader orientation
+        // before reopening the menu -- landscape/inverted reading would
+        // otherwise stay portrait. Direct ReaderUtils call, not the
+        // member applyOrientation(): that early-returns when SETTINGS and
+        // appliedOrientation already agree, which is exactly this case.
+        ReaderUtils::applyOrientation(renderer, SETTINGS.orientation);
+        openReaderMenu();
+      });
+      break;
+    }
+    case EpubReaderMenuActivity::MenuAction::CUSTOMISE_STATUS_BAR: {
+      // Snapshot the status bar page's 8 fields: the bar's height feeds
+      // the reader content area, so a change must re-paginate (same path
+      // as TEXT_SETTINGS), while backing out unchanged must leave the
+      // live section -- and the current page -- untouched.
+      const uint8_t before[8] = {SETTINGS.statusBarChapterPageCount, SETTINGS.statusBarBookProgressPercentage,
+                                 SETTINGS.statusBarProgressBar,      SETTINGS.statusBarProgressBarThickness,
+                                 SETTINGS.statusBarTitle,            SETTINGS.statusBarBattery,
+                                 SETTINGS.xtcStatusBarMode,          SETTINGS.statusBarClock};
+      startActivityForResultWith<StatusBarSettingsActivity>([this, before](const ActivityResult&) {
+        READING_STATS.resumeSession();
+        const uint8_t after[8] = {SETTINGS.statusBarChapterPageCount, SETTINGS.statusBarBookProgressPercentage,
+                                  SETTINGS.statusBarProgressBar,      SETTINGS.statusBarProgressBarThickness,
+                                  SETTINGS.statusBarTitle,            SETTINGS.statusBarBattery,
+                                  SETTINGS.xtcStatusBarMode,          SETTINGS.statusBarClock};
+        if (memcmp(before, after, sizeof(before)) != 0) {
+          applyReaderTextSettings();
+        }
+        openReaderMenu();
+      });
+      break;
+    }
+#endif
     case EpubReaderMenuActivity::MenuAction::SYNC: {
 #if defined(ENABLE_CHINESE_VERSION) && !defined(SAMOS_PRODUCT)
       if (wereadBookId_[0]) {
@@ -2766,8 +2887,25 @@ bool EpubReaderActivity::backgroundBuildWanted() const {
   const int builtOrReadable =
       std::max(static_cast<int>(section->pageCount), static_cast<int>(section->builtPageCount()));
   if (builtOrReadable < section->currentPage + BUILD_LOOKAHEAD_PAGES) return true;
-  return unresolvedRestore_ && restoreTargetPage_ >= 0 &&
-         builtOrReadable <= restoreTargetPage_ + PARTIAL_REBUILD_START_MARGIN;
+  if (unresolvedRestore_ && restoreTargetPage_ >= 0 &&
+      builtOrReadable <= restoreTargetPage_ + PARTIAL_REBUILD_START_MARGIN) {
+    return true;
+  }
+#if defined(SAMOS_PRODUCT) && FREEINK_DEVICE_METALIO_EINK4
+  // v3.5: an idle-prebuild slice past the window keeps the loop at full
+  // speed (see IDLE_PREBUILD_AFTER_MS in the header). Eligibility mirrors
+  // updateChapterBuild(): no overlay, no unresolved restore, no held
+  // input, and the idle threshold already passed -- so this never spins
+  // the loop while the reader is actively turning pages.
+  if (overlay == Overlay::None && !unresolvedRestore_ && lastRenderCompleteMs != 0 &&
+      idlePrebuildBlockedSpine_ != currentSpineIndex && !buildAutoRetryBlocked_ &&
+      failedBuildSpine_ != currentSpineIndex && !readerInputPending() &&
+      builtOrReadable < section->currentPage + IDLE_PREBUILD_MAX_AHEAD_PAGES) {
+    const unsigned long idleSince = std::max(lastRenderCompleteMs, lastReaderInputMs_);
+    if (millis() - idleSince >= IDLE_PREBUILD_AFTER_MS) return true;
+  }
+#endif
+  return false;
 }
 
 void EpubReaderActivity::render(RenderLock&& lock) {
@@ -3129,9 +3267,16 @@ void EpubReaderActivity::renderBook() {
               }
             }
             const unsigned long now = millis();
-            // Stall only, no absolute cap (v2.7, see runForegroundBuild):
-            // a percent jump deep into a single-spine book legitimately
-            // lays out hundreds of pages before its byte target.
+            // Foreground budget (v3.6, see runForegroundBuild): a percent
+            // jump deep into a giant spine shows the furthest built page
+            // and auto-lands when the background build reaches the target,
+            // instead of holding the popup for the whole prefix layout.
+            // Chapter-spine TXT percent jumps land in one chapter and
+            // finish well inside the budget.
+            if (now - buildStartMs >= FOREGROUND_BUILD_BUDGET_MS && section->pageCount > 0) {
+              timedOut = true;
+              break;
+            }
             if (now - lastProgressMs >= FOREGROUND_BUILD_STALL_MS) {
               timedOut = true;
               break;
@@ -4269,7 +4414,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
     renderer.setRenderMode(mode);
     // clearScreen() reaches the HAL on Read Pico; this is scratch only.
     memset(live, mode == GfxRenderer::BW ? 0xFF : 0x00, bytes);
-    GfxRenderer::SyntheticBoldScope syntheticBold(renderer, key.fakeBold);
+    GfxRenderer::SyntheticBoldScope syntheticBold(renderer, key.fakeBold, /*allText=*/true);
     GfxRenderer::TextWeightScope textWeight(renderer, readerTextWeightCurve(key.textWeight),
                                             readerTextWeightSpread(key.textWeight));
     for (const auto& element : page->elements) {
@@ -4319,7 +4464,7 @@ bool EpubReaderActivity::buildPageCacheSlot(const int slot, const ReaderPageCach
       ~EndOffscreen() { renderer.endGrayscale16Offscreen(); }
     } endOffscreen{renderer};
     {
-      GfxRenderer::SyntheticBoldScope syntheticBold(renderer, key.fakeBold);
+      GfxRenderer::SyntheticBoldScope syntheticBold(renderer, key.fakeBold, /*allText=*/true);
       GfxRenderer::TextWeightScope textWeight(renderer, readerTextWeightCurve(key.textWeight),
                                               readerTextWeightSpread(key.textWeight));
       for (const auto& element : page->elements) {
@@ -4392,7 +4537,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   const int contentWidth = renderer.getScreenWidth() - orientedMarginLeft - orientedMarginRight;
   const int cellWidth = renderer.getLineHeight(fontId, SETTINGS.getReaderLineCompression());
   const auto renderPage = [&] {
-    GfxRenderer::SyntheticBoldScope syntheticBold(renderer, SETTINGS.fakeBold);
+    GfxRenderer::SyntheticBoldScope syntheticBold(renderer, SETTINGS.fakeBold, /*allText=*/true);
     GfxRenderer::TextWeightScope textWeight(renderer, readerTextWeightCurve(readerTextWeight()),
                                             readerTextWeightSpread(readerTextWeight()));
     page->render(renderer, fontId, orientedMarginLeft, orientedMarginTop, vertical, contentWidth, cellWidth);
@@ -5062,15 +5207,13 @@ constexpr StrId kWeightIds[] = {StrId::STR_SAM_WEIGHT_THINNEST, StrId::STR_SAM_W
                                 StrId::STR_SAM_WEIGHT_BOLDEST};
 static_assert(std::size(kWeightIds) == CrossPointSettings::SAM_TEXT_WEIGHT_COUNT, "weight labels");
 #endif
-constexpr StrId kSpacingIds[] = {StrId::STR_SPACING_20_PERCENT, StrId::STR_SPACING_40_PERCENT,
-                                 StrId::STR_SPACING_60_PERCENT, StrId::STR_SPACING_80_PERCENT,
-                                 StrId::STR_SPACING_100_PERCENT};
+constexpr StrId kSpacingEditorIds[] = {StrId::STR_SAM_LINE_SPACING_SLIDER,
+                                       StrId::STR_SAM_LINE_SPACING_INPUT};
 constexpr StrId kAlignIds[] = {StrId::STR_JUSTIFY, StrId::STR_ALIGN_LEFT, StrId::STR_CENTER, StrId::STR_ALIGN_RIGHT,
                                StrId::STR_BOOK_S_STYLE};
 constexpr StrId kIndentIds[] = {StrId::STR_FIRST_LINE_INDENT_AUTO, StrId::STR_FIRST_LINE_INDENT_INDENT,
                                 StrId::STR_FIRST_LINE_INDENT_NO_INDENT};
 constexpr int kTextRowCount = static_cast<int>(std::size(kTextRowNames));
-static_assert(std::size(kSpacingIds) == CrossPointSettings::LINE_COMPRESSION_COUNT, "line spacing labels");
 static_assert(std::size(kAlignIds) == CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT, "alignment labels");
 }  // namespace
 
@@ -5093,14 +5236,15 @@ std::string EpubReaderActivity::statsChapterTitle(const int spineIndex, std::opt
                                                    uint8_t* chapterProgress) const {
   if (!epub) return "";
   const bool textBook = Txt::isTxtOrMd(epub->getPath());
-  // TXT chapters live inside one spine, so the visible offset is part of
-  // the key there. EPUB chapters can also share one spine (distinguished
-  // only by anchor), so the page within the spine is part of the key too:
-  // without it the contents focus froze on the spine's first TOC entry
-  // (typically the book title) no matter how far into the spine the
-  // reader was.
-  const uint32_t offsetKey = textBook && visibleOffset ? *visibleOffset : 0;
-  const bool hasOffsetKey = textBook && visibleOffset.has_value();
+  // Single-spine TXT/MD chapters live inside one spine, so the visible
+  // offset is part of the key there; chapter-spine TXT resolves by spine
+  // alone. EPUB chapters can also share one spine (distinguished only by
+  // anchor), so the page within the spine is part of the key too: without
+  // it the contents focus froze on the spine's first TOC entry (typically
+  // the book title) no matter how far into the spine the reader was.
+  const bool offsetKeyed = textBook && epub->getSpineItemsCount() <= 1;
+  const uint32_t offsetKey = offsetKeyed && visibleOffset ? *visibleOffset : 0;
+  const bool hasOffsetKey = offsetKeyed && visibleOffset.has_value();
   const int pageKey = (section && spineIndex == currentSpineIndex) ? section->currentPage : -1;
   if (titleCacheSpine_ == spineIndex && titleCacheHasOffset_ == hasOffsetKey && titleCacheOffset_ == offsetKey &&
       titleCachePage_ == pageKey && (!chapterProgress || titleCacheHasChapterProgress_)) {
@@ -5243,7 +5387,9 @@ std::string EpubReaderActivity::textRowValue(int row) const {
     case kTextRowSize:
       return std::to_string(SETTINGS.fontPointSize) + " pt";
     case kTextRowSpacing:
-      return I18N.get(kSpacingIds[SETTINGS.lineSpacing % CrossPointSettings::LINE_COMPRESSION_COUNT]);
+      return std::to_string(std::clamp<int>(SETTINGS.lineSpacing, CrossPointSettings::LINE_SPACING_MIN,
+                                            CrossPointSettings::LINE_SPACING_MAX)) +
+             "%";
     case kTextRowAlignment:
       return I18N.get(kAlignIds[SETTINGS.paragraphAlignment % CrossPointSettings::PARAGRAPH_ALIGNMENT_COUNT]);
     case kTextRowIndent:
@@ -5261,6 +5407,36 @@ std::string EpubReaderActivity::textRowValue(int row) const {
     default:
       return "";
   }
+}
+
+void EpubReaderActivity::openLineSpacingEditor(int mode) {
+  const int current = std::clamp<int>(SETTINGS.lineSpacing, CrossPointSettings::LINE_SPACING_MIN,
+                                      CrossPointSettings::LINE_SPACING_MAX);
+  auto apply = [this](const ActivityResult& result) {
+    if (!result.isCancelled) {
+      const int value = std::get<IntervalResult>(result.data).value;
+      SETTINGS.lineSpacing = static_cast<uint8_t>(std::clamp(
+          value, static_cast<int>(CrossPointSettings::LINE_SPACING_MIN),
+          static_cast<int>(CrossPointSettings::LINE_SPACING_MAX)));
+      applyTextSettingLive();  // persist + re-paginate with the new percent
+    } else {
+      requestUpdate();
+    }
+  };
+#ifdef SAMOS_PRODUCT
+  if (mode == 1) {
+    startActivityForResultWith<SamNumberPadActivity>(apply, I18N.get(StrId::STR_LINE_SPACING), current,
+                                                     static_cast<int>(CrossPointSettings::LINE_SPACING_MIN),
+                                                     static_cast<int>(CrossPointSettings::LINE_SPACING_MAX), "%");
+    return;
+  }
+#else
+  (void)mode;
+#endif
+  startActivityForResultWith<IntervalSelectionActivity>(
+      apply, "LineSpacingInterval", StrId::STR_LINE_SPACING, current,
+      CrossPointSettings::LINE_SPACING_MIN, CrossPointSettings::LINE_SPACING_MAX, 1, 10,
+      StrId::STR_SAM_PERCENT_FORMAT, true);
 }
 
 // Live apply: persist, re-paginate, and let renderBook() redraw the page with
@@ -5297,11 +5473,11 @@ void EpubReaderActivity::showTextRowPopup(const int row) {
       break;
     }
     case kTextRowSpacing:
-      overlayPopup.show(StrId::STR_LINE_SPACING, kSpacingIds, static_cast<int>(std::size(kSpacingIds)),
-                        SETTINGS.lineSpacing % CrossPointSettings::LINE_COMPRESSION_COUNT, [this](int idx) {
-                          SETTINGS.lineSpacing = static_cast<uint8_t>(idx);
-                          applyTextSettingLive();
-                        });
+      // Free percent 0..160 (v3.40): choose slider or typed input;
+      // the editor opens from loop() after this popup dismisses.
+      overlayPopup.show(StrId::STR_LINE_SPACING, kSpacingEditorIds,
+                        static_cast<int>(std::size(kSpacingEditorIds)), 0,
+                        [this](int idx) { pendingLineSpacingEditor = idx; });
       break;
     case kTextRowAlignment:
       overlayPopup.show(StrId::STR_PARA_ALIGNMENT, kAlignIds, static_cast<int>(std::size(kAlignIds)),
@@ -6171,8 +6347,19 @@ void EpubReaderActivity::activateBookmarkRow(const int row) {
     jump.hasVisibleTextOffset = bookmark.hasVisibleTextOffset;
     jump.visibleTextOffset = bookmark.visibleTextOffset;
     jump.spineIndex = bookmark.computedSpineIndex;
-    if (bookmark.computedChapterPageCount > 0 && bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
-        bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
+    // Pre-v3.6 TXT bookmark: spine 0 + whole-book offset. In a
+    // chapter-spine book those coordinates are meaningless; land by the
+    // stored percentage (chapter/percent vicinity) instead.
+    const bool legacyTxtBookmark = Txt::isTxtOrMd(epub->getPath()) && epub->getSpineItemsCount() > 1 &&
+                                   bookmark.spineLayoutVersion == 0 && bookmark.computedSpineIndex == 0 &&
+                                   bookmark.percentage > 0.0f;
+    if (legacyTxtBookmark) {
+      jump.xpath.clear();
+      jump.hasVisibleTextOffset = false;
+      jump.spineIndex = -1;
+    } else if (bookmark.computedChapterPageCount > 0 &&
+               bookmark.computedChapterProgress < bookmark.computedChapterPageCount &&
+               bookmark.computedSpineIndex < epub->getSpineItemsCount()) {
       jump.page = bookmark.computedChapterProgress;
       jump.totalPages = bookmark.computedChapterPageCount;
     }
@@ -6251,7 +6438,7 @@ void EpubReaderActivity::activateMoreRow(int row) {
       static constexpr StrId kOrientIds[] = {StrId::STR_PORTRAIT, StrId::STR_LANDSCAPE_CW,
                                              StrId::STR_ORIENTATION_INVERTED, StrId::STR_LANDSCAPE_CCW};
       static_assert(std::size(kOrientIds) == CrossPointSettings::ORIENTATION_COUNT, "orientation options");
-      overlayPopup.show(StrId::STR_ORIENTATION, kOrientIds, static_cast<int>(std::size(kOrientIds)),
+      overlayPopup.show(StrId::STR_SAM_DISPLAY_DIRECTION, kOrientIds, static_cast<int>(std::size(kOrientIds)),
                         SETTINGS.orientation % CrossPointSettings::ORIENTATION_COUNT, [this](int idx) {
                           if (idx == SETTINGS.orientation) return;
                           applyOrientation(static_cast<uint8_t>(idx));
@@ -6545,6 +6732,7 @@ void EpubReaderActivity::addBookmark() {
   entry.computedSpineIndex = currentSpineIndex;
   entry.computedChapterPageCount = pageCount;
   entry.computedChapterProgress = currentPage;
+  entry.spineLayoutVersion = (Txt::isTxtOrMd(epub->getPath()) && epub->getSpineItemsCount() > 1) ? 1 : 0;
   {
     std::string pageText;
     if (currentPage >= 0 && currentPage < pageCount) {

@@ -34,7 +34,6 @@
 #include "activities/util/ImageViewerActivity.h"
 #include "components/SamPageUi.h"
 #include "components/SamProfile.h"
-#include "components/icons/samPageIcons.h"
 #endif
 #include "HomeButtonSettingsActivity.h"
 #include "InxItemLayout.h"
@@ -162,6 +161,7 @@ class InxAboutActivity final : public Activity {
   void render(RenderLock&&) override {
     renderer.clearScreen();
     const auto& metrics = UITheme::getInstance().getMetrics();
+  (void)metrics;
     const Rect safeArea = UITheme::getInstance().getScreenSafeArea(renderer, true, false);
     GUI.drawHeader(renderer, Rect{safeArea.x, safeArea.y + metrics.topPadding, safeArea.width, metrics.headerHeight},
                    tr(STR_ABOUT));
@@ -302,6 +302,296 @@ class InxAboutActivity final : public Activity {
   StorageLoadState storageLoadState = StorageLoadState::Loading;
   int pageStart = 0;
 };
+
+#ifdef SAMOS_LEGACY_PRODUCT
+// Thin-line row icons for the scrolling settings page (settings-mockup.png),
+// drawn procedurally in a 32-unit box so every row shares one weight and no
+// bitmap assets are added. `ink`/`bg` swap on the focused (inverted) row.
+void drawSamSettingIcon(fui::DrawTarget& target, const SettingInfo& setting, const fui::Rect box,
+                        const fui::Color ink, const fui::Color bg, fui::TextStyle textStyle) {
+  const auto paint = fui::Paint::solid(ink);
+  const auto bgPaint = fui::Paint::solid(bg);
+  const auto X = [&](const int v) { return static_cast<int16_t>(box.x + v * box.width / 32); };
+  const auto Y = [&](const int v) { return static_cast<int16_t>(box.y + v * box.height / 32); };
+  const auto line = [&](const int x1, const int y1, const int x2, const int y2, const int w = 2) {
+    target.line({X(x1), Y(y1)}, {X(x2), Y(y2)}, static_cast<uint8_t>(w), paint);
+  };
+  const auto rect = [&](const int x, const int y, const int w, const int h, const int radius = 0) {
+    target.stroke(fui::Rect{X(x), Y(y), static_cast<int16_t>(w * box.width / 32),
+                            static_cast<int16_t>(h * box.height / 32)},
+                  paint, 2, static_cast<uint8_t>(radius * box.width / 32));
+  };
+  const auto circle = [&](const int cx, const int cy, const int r, const bool filled = false) {
+    const fui::Rect bounds{X(cx - r), Y(cy - r), static_cast<int16_t>(2 * r * box.width / 32),
+                           static_cast<int16_t>(2 * r * box.height / 32)};
+    if (filled)
+      target.fill(bounds, paint, static_cast<uint8_t>(bounds.width / 2));
+    else
+      target.stroke(bounds, paint, 2, static_cast<uint8_t>(bounds.width / 2));
+  };
+  const auto glyph = [&](const char* text) {
+    textStyle.color = ink;
+    textStyle.bold = true;
+    textStyle.maxLines = 1;
+    textStyle.align = fui::TextAlign::Center;
+    target.text(box, text, textStyle);
+  };
+  const auto clock = [&] {
+    circle(16, 16, 11);
+    line(16, 16, 16, 9);
+    line(16, 16, 21, 19);
+  };
+  const auto power = [&] {
+    line(16, 4, 16, 14, 3);
+    // Open-top ring: circle with the top arc erased back to the row colour.
+    circle(16, 18, 10);
+    target.fill(fui::Rect{X(12), Y(5), static_cast<int16_t>(8 * box.width / 32),
+                          static_cast<int16_t>(6 * box.height / 32)},
+                bgPaint);
+    line(16, 4, 16, 14, 3);
+  };
+  const auto image = [&] {
+    rect(4, 7, 24, 18, 3);
+    circle(11, 13, 2, true);
+    line(5, 23, 13, 15);
+    line(13, 15, 18, 20);
+    line(18, 20, 22, 16);
+    line(22, 16, 27, 23);
+  };
+  const auto book = [&] {
+    line(16, 8, 8, 5);
+    line(8, 5, 8, 26);
+    line(8, 26, 16, 29);
+    line(16, 8, 24, 5);
+    line(24, 5, 24, 26);
+    line(24, 26, 16, 29);
+    line(16, 8, 16, 29);
+  };
+  const auto globe = [&] {
+    circle(16, 16, 11);
+    line(5, 16, 27, 16);
+    line(16, 5, 11, 16);
+    line(11, 16, 16, 27);
+    line(16, 5, 21, 16);
+    line(21, 16, 16, 27);
+  };
+
+  const auto field = setting.valuePtr;
+  if (field == &CrossPointSettings::samUiFontFamily) return glyph("Aa");
+  if (field == &CrossPointSettings::samUiFontSize) return glyph("A");
+  if (field == &CrossPointSettings::sleepTimeoutMinutes) return clock();
+  if (field == &CrossPointSettings::samAutoOffIndex) return power();
+  if (field == &CrossPointSettings::hideBatteryPercentage) {
+    rect(3, 10, 22, 12, 3);
+    line(28, 14, 28, 18, 3);
+    target.fill(fui::Rect{X(6), Y(13), static_cast<int16_t>(10 * box.width / 32),
+                          static_cast<int16_t>(6 * box.height / 32)},
+                paint);
+    return;
+  }
+  if (field == &CrossPointSettings::refreshFrequency) {
+    circle(16, 16, 10);
+    target.fill(fui::Rect{X(19), Y(3), static_cast<int16_t>(9 * box.width / 32),
+                          static_cast<int16_t>(8 * box.height / 32)},
+                bgPaint);
+    line(26, 4, 26, 11);
+    line(26, 11, 19, 11);
+    return;
+  }
+  if (field == &CrossPointSettings::screenInverted) {
+    circle(15, 16, 11, true);
+    target.fill(fui::Rect{X(13), Y(4), static_cast<int16_t>(18 * box.width / 32),
+                          static_cast<int16_t>(24 * box.height / 32)},
+                bgPaint, static_cast<uint8_t>(9 * box.width / 32));
+    return;
+  }
+  if (field == &CrossPointSettings::readingBackgroundEnabled || field == &CrossPointSettings::imageRendering ||
+      field == &CrossPointSettings::imageScaling)
+    return image();
+  if (field == &CrossPointSettings::orientation) {
+    rect(10, 4, 12, 24, 3);
+    line(14, 24, 18, 24);
+    return;
+  }
+  if (field == &CrossPointSettings::readerMenuStyle) {
+    line(11, 9, 26, 9);
+    line(11, 16, 26, 16);
+    line(11, 23, 26, 23);
+    circle(6, 9, 1, true);
+    circle(6, 16, 1, true);
+    circle(6, 23, 1, true);
+    return;
+  }
+  if (field == &CrossPointSettings::libraryUseMetadata) {
+    rect(7, 5, 18, 22, 2);
+    line(12, 5, 12, 27);
+    line(16, 12, 22, 12);
+    line(16, 18, 22, 18);
+    return;
+  }
+  if (field == &CrossPointSettings::removeReadBooksFromRecents) {
+    circle(16, 16, 11);
+    line(10, 16, 14, 21, 3);
+    line(14, 21, 22, 10, 3);
+    return;
+  }
+  if (field == &CrossPointSettings::moveFinishedToReadFolder) {
+    line(4, 9, 12, 9);
+    line(12, 9, 15, 13);
+    line(15, 13, 28, 13);
+    line(28, 13, 28, 25);
+    line(28, 25, 4, 25);
+    line(4, 25, 4, 9);
+    return;
+  }
+  if (field == &CrossPointSettings::showHiddenFiles) {
+    line(3, 16, 10, 9);
+    line(10, 9, 22, 9);
+    line(22, 9, 29, 16);
+    line(29, 16, 22, 23);
+    line(22, 23, 10, 23);
+    line(10, 23, 3, 16);
+    circle(16, 16, 4);
+    return;
+  }
+  if (setting.nameId == StrId::STR_DICTIONARY) {
+    rect(8, 4, 17, 24, 2);
+    line(13, 4, 13, 28);
+    return glyph("A");
+  }
+
+  switch (setting.action) {
+    case SettingAction::TextSettings:
+      return book();
+    case SettingAction::ManageDictionaries:
+      rect(8, 4, 17, 24, 2);
+      line(13, 4, 13, 28);
+      line(17, 12, 22, 12);
+      line(17, 18, 22, 18);
+      return;
+    case SettingAction::CustomiseStatusBar:
+      rect(4, 7, 24, 18, 3);
+      line(4, 13, 28, 13);
+      circle(23, 10, 1, true);
+      return;
+    case SettingAction::ReadingStatsSettings:
+      line(6, 5, 6, 27);
+      line(6, 27, 27, 27);
+      rect(10, 18, 4, 9);
+      rect(17, 13, 4, 14);
+      rect(24, 8, 4, 19);
+      return;
+    case SettingAction::Network:
+      line(5, 13, 11, 8);
+      line(11, 8, 21, 8);
+      line(21, 8, 27, 13);
+      line(9, 18, 13, 14);
+      line(13, 14, 19, 14);
+      line(19, 14, 23, 18);
+      circle(16, 24, 2, true);
+      return;
+    case SettingAction::Bluetooth:
+      line(11, 8, 21, 16);
+      line(21, 16, 11, 24);
+      line(11, 24, 11, 8);
+      line(11, 8, 21, 16);
+      line(16, 12, 16, 20);
+      return;
+    case SettingAction::OPDSBrowser:
+      return globe();
+    case SettingAction::ClearCache:
+      line(6, 9, 26, 9, 3);
+      line(12, 9, 12, 5);
+      line(12, 5, 20, 5);
+      line(20, 5, 20, 9);
+      line(9, 9, 11, 27);
+      line(11, 27, 21, 27);
+      line(21, 27, 23, 9);
+      line(14, 14, 14, 22);
+      line(18, 14, 18, 22);
+      return;
+    case SettingAction::AppVisibility:
+      rect(5, 5, 10, 10, 2);
+      rect(17, 5, 10, 10, 2);
+      rect(5, 17, 10, 10, 2);
+      rect(17, 17, 10, 10, 2);
+      return;
+    case SettingAction::ClockSettings:
+      return clock();
+    case SettingAction::RestoreSystemSettings:
+      circle(16, 16, 10);
+      target.fill(fui::Rect{X(3), Y(3), static_cast<int16_t>(9 * box.width / 32),
+                          static_cast<int16_t>(8 * box.height / 32)},
+                bgPaint);
+      line(5, 4, 5, 11);
+      line(5, 11, 12, 11);
+      return;
+    case SettingAction::Language:
+      return globe();
+    case SettingAction::About:
+      circle(16, 16, 11);
+      circle(16, 11, 1, true);
+      line(16, 15, 16, 22, 3);
+      return;
+    case SettingAction::SamGestures:
+      line(8, 26, 8, 14);
+      line(8, 14, 12, 10);
+      line(12, 10, 12, 20);
+      line(12, 20, 16, 8);
+      line(16, 8, 16, 20);
+      line(16, 20, 20, 12);
+      line(20, 12, 20, 22);
+      line(20, 22, 24, 18);
+      line(24, 18, 24, 26);
+      line(8, 26, 24, 26);
+      return;
+    case SettingAction::SamKeys:
+      rect(4, 9, 24, 15, 3);
+      circle(9, 14, 1, true);
+      circle(14, 14, 1, true);
+      circle(19, 14, 1, true);
+      circle(24, 14, 1, true);
+      line(10, 20, 22, 20, 3);
+      return;
+    case SettingAction::SamScreenRepair:
+      rect(5, 7, 22, 15, 2);
+      line(16, 22, 16, 27);
+      line(10, 27, 22, 27);
+      line(16, 10, 16, 17);
+      line(12, 14, 20, 14);
+      return;
+#ifdef SAMOS_PRODUCT
+    case SettingAction::SamAlarm:
+      circle(16, 18, 10);
+      line(16, 18, 16, 12);
+      line(16, 18, 20, 20);
+      line(8, 7, 12, 10);
+      line(24, 7, 20, 10);
+      return;
+    case SettingAction::SamTouchZones:
+      rect(7, 4, 18, 24, 3);
+      line(13, 4, 13, 28);
+      line(19, 4, 19, 28);
+      line(7, 12, 25, 12);
+      line(7, 20, 25, 20);
+      return;
+    case SettingAction::SamWebDavSync:
+      circle(13, 20, 7);
+      circle(21, 17, 6);
+      line(7, 24, 26, 24);
+      line(16, 24, 16, 12);
+      line(11, 16, 16, 11);
+      line(21, 16, 16, 11);
+      return;
+    case SettingAction::SamPowerOff:
+      return power();
+#endif
+    default:
+      circle(16, 16, 4);
+      return;
+  }
+}
+#endif  // SAMOS_LEGACY_PRODUCT
 }  // namespace
 
 SettingsActivity::SettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -314,7 +604,6 @@ void SettingsActivity::reorganizeSamSettings() {
   // persistence keys, accessors and action handlers without cloning settings.
   librarySettings.reserve(6);
   connectionSettings.reserve(8);
-  fontSettings.reserve(1);  // One moved action, not another copy of font catalog/enum data.
   const auto moveMatching = [](std::vector<SettingInfo>& source, std::vector<SettingInfo>& destination,
                                const auto& matches) {
     for (auto it = source.begin(); it != source.end();) {
@@ -373,16 +662,15 @@ void SettingsActivity::reorganizeSamSettings() {
   });
   moveMatching(controlsSettings, connectionSettings,
                [](const SettingInfo& setting) { return setting.action == SettingAction::Bluetooth; });
-  // Fonts.
-  moveMatching(readerSettings, fontSettings,
-               [](const SettingInfo& setting) { return setting.action == SettingAction::DownloadFonts; });
+  // No 字型管理 entry on the settings page (v3.11 mockup): the font
+  // library stays reachable from the Storage page, and the reader's own
+  // font family/size live inside 文字設定. Drop the row outright instead
+  // of parking it in a heading the page no longer has.
+  removeMatching(readerSettings,
+                 [](const SettingInfo& setting) { return setting.action == SettingAction::DownloadFonts; });
 #ifdef SAMOS_PRODUCT
-  // SamOS Display page, first layer in this order: system font family,
+  // SamOS 顯示 section, first rows in this order: system font family,
   // system font size, auto-standby delay, standby power-off delay.
-  // (v1.2 moved the font size into fontSettings, but the Fonts category
-  // root opens FontLibraryActivity instead of that list, so the row was
-  // unreachable -- the user could not find it. Nothing SamOS-specific may
-  // live in fontSettings for the same reason.)
   moveMatching(systemSettings, displaySettings, [](const SettingInfo& setting) {
     return setting.valuePtr == &CrossPointSettings::sleepTimeoutMinutes;
   });
@@ -420,6 +708,15 @@ void SettingsActivity::reorganizeSamSettings() {
   // it confirms first. (Standby-now lives in the control center only.)
   systemSettings.push_back(SettingInfo::Action(StrId::STR_SAM_POWER_OFF_NOW, SettingAction::SamPowerOff));
 #endif
+  // About is the final row of the System page: the controls rows moved in
+  // above (and Power-off) land after it in the shared list, so rotate it to
+  // the end here, after every append.
+  for (auto it = systemSettings.begin(); it != systemSettings.end(); ++it) {
+    if (it->action == SettingAction::About) {
+      std::rotate(it, it + 1, systemSettings.end());
+      break;
+    }
+  }
   for (auto& setting : displaySettings) {
     if (setting.valuePtr == &CrossPointSettings::sleepScreenCoverMode) {
       setting.nameId = StrId::STR_SAM_COVER_FIT;
@@ -462,7 +759,6 @@ void SettingsActivity::rebuildSettingsLists() {
 #ifdef SAMOS_LEGACY_PRODUCT
   librarySettings.clear();
   connectionSettings.clear();
-  fontSettings.clear();
 #endif
 
   // Pick up any fonts uploaded/deleted over the web server since the last
@@ -629,8 +925,10 @@ void SettingsActivity::onEnter() {
   selectedCategoryIndex = 0;
   expandedCategories = 0;
 #ifdef SAMOS_LEGACY_PRODUCT
-  categoryRoot_ = true;
-  categoryNav_.reset();
+  nav.reset();
+  samScrollY_ = 0;
+  samScrollMax_ = 0;
+  samLastSelected_ = -1;
   app.on(
       ACTION_TAB_USER + 20,
       [](const fui::ActionEvent&, void* user) {
@@ -640,7 +938,14 @@ void SettingsActivity::onEnter() {
       },
       this);
 #endif
+#ifdef SAMOS_LEGACY_PRODUCT
+  // The single page shows the 閱讀 section immediately, so the dictionary
+  // selection row must be discovered up front (it used to load lazily when
+  // the Reader category was opened).
+  dictionariesLoaded = true;
+#else
   dictionariesLoaded = !usesAccordion();
+#endif
   preserveQuickResumeTimeoutOn =
       SETTINGS.quickResumeSleepScreen == CrossPointSettings::QUICK_RESUME_SLEEP_SCREEN::QUICK_RESUME_AFTER_TIMEOUT;
   quickResumeTimeoutAutoEnabled = false;
@@ -680,17 +985,10 @@ void SettingsActivity::selectCategory(const int categoryIndex) {
 // content and rowItems_[].value pointers in place.
 void SettingsActivity::rebuildRowItems() {
 #ifdef SAMOS_LEGACY_PRODUCT
-  const size_t count = static_cast<size_t>(listCount());
-  rowValues_.resize(count);
+  // The scrolling page draws rows itself (drawSamSettings) and only needs
+  // per-row value strings, refreshed for the visible rows each build.
+  rowValues_.assign(static_cast<size_t>(listCount()), std::string());
   rowItems_.clear();
-  rowItems_.reserve(count);  // Existing storage; bounded by the current category.
-  for (size_t i = 0; i < count; ++i) {
-    fui::ListItem item;
-    item.label = categoryRoot_ ? I18N.get(categoryNames[i]) : I18N.get((*currentSettings)[i].nameId);
-    item.subtitle = categoryRoot_ ? I18N.get(categoryDescriptions[i]) : samSettingDescription((*currentSettings)[i]);
-    item.actionValue = static_cast<int16_t>(i);
-    rowItems_.push_back(item);
-  }
   return;
 #endif
   if (usesAccordion()) {
@@ -711,7 +1009,7 @@ void SettingsActivity::rebuildRowItems() {
 
 int SettingsActivity::listCount() const {
 #ifdef SAMOS_LEGACY_PRODUCT
-  return categoryRoot_ ? categoryCount : settingsCount;
+  return samFlatCount();
 #else
   return usesAccordion() ? InxAccordionGeometry::visibleCount(accordionSettingCounts(), expandedCategories)
                          : settingsCount;
@@ -727,29 +1025,34 @@ freeink::ui::ListNav& SettingsActivity::activeNav() {
 }
 
 #ifdef SAMOS_LEGACY_PRODUCT
-void SettingsActivity::openSamCategory(const int index) {
-  if (index < 0 || index >= categoryCount) return;
-  RenderLock lock(*this);
-  closeRouting();
-  categoryNav_ = nav;
-  categoryRoot_ = false;
-  selectedCategoryIndex = index;
-  if (index == 1 && !dictionariesLoaded) {
-    dictionariesLoaded = true;
-    rebuildSettingsLists();
+int SettingsActivity::samFlatCount() const {
+  int count = 0;
+  for (int category = 0; category < categoryCount; ++category) {
+    count += static_cast<int>(settingsForCategory(category).size());
   }
-  selectCategory(index);
-  nav.reset();
-  requestUpdate();
+  return count;
 }
 
-void SettingsActivity::backToSamCategories() {
-  RenderLock lock(*this);
-  closeRouting();
-  categoryRoot_ = true;
-  nav = categoryNav_;
-  rebuildRowItems();
-  requestUpdate();
+bool SettingsActivity::samLocateFlat(const int flat, int& category, int& index) const {
+  int rest = flat;
+  for (int cat = 0; cat < categoryCount; ++cat) {
+    const int size = static_cast<int>(settingsForCategory(cat).size());
+    if (rest >= 0 && rest < size) {
+      category = cat;
+      index = rest;
+      return true;
+    }
+    rest -= size;
+  }
+  return false;
+}
+
+int SettingsActivity::samFlatIndex(const int category, const int index) const {
+  int flat = index;
+  for (int cat = 0; cat < category && cat < categoryCount; ++cat) {
+    flat += static_cast<int>(settingsForCategory(cat).size());
+  }
+  return flat;
 }
 #endif
 
@@ -789,27 +1092,18 @@ void SettingsActivity::onTabAction(const int index) {
 void SettingsActivity::activateIndex(const int index) {
   if (optionPopup.isActive()) return;
 #ifdef SAMOS_LEGACY_PRODUCT
-  if (index < 0 || index >= listCount()) return;
+  int category = 0;
+  int settingIndex = 0;
+  if (!samLocateFlat(index, category, settingIndex)) return;
   app.clearTapFlash();
-  if (categoryRoot_) {
-    if (index == 3) {
-      releaseListsForMemoryHungryChild();
-      if (!startActivityForResultWith<FontLibraryActivity>([this](const ActivityResult&) {
-            rebuildSettingsLists();
-            requestUpdate();
-          })) {
-        rebuildSettingsLists();
-        requestUpdate();
-      }
-      return;
-    }
-    openSamCategory(index);
-  } else {
-    // Existing action/value bindings read a one-based per-category ring.
-    tabNavs[selectedCategoryIndex].selected = index + 1;
-    toggleCurrentSetting();
-    requestUpdate();
-  }
+  nav.selected = index;
+  selectedCategoryIndex = category;
+  currentSettings = &settingsForCategory(category);
+  settingsCount = static_cast<int>(currentSettings->size());
+  // Existing action/value bindings read a one-based per-category ring.
+  tabNavs[selectedCategoryIndex].selected = settingIndex + 1;
+  toggleCurrentSetting();
+  requestUpdate();
   return;
 #endif
   if (usesAccordion()) {
@@ -882,7 +1176,24 @@ void SettingsActivity::applyUiSettingChange(uint8_t CrossPointSettings::* valueP
 }
 
 bool SettingsActivity::handleCustomInput() {
-  return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+  if (optionPopup.handleInput(mappedInput, [this] { requestUpdate(); })) return true;
+#ifdef SAMOS_LEGACY_PRODUCT
+  // Vertical swipes page the section list under the fixed profile card.
+  // Consumed here (before touch routing) so a swipe can never also land as
+  // a row tap; the selection stays where it was, like the old list pages.
+  const auto swipe = mappedInput.wasSwipe();
+  if (swipe == MappedInputManager::SwipeDir::Up || swipe == MappedInputManager::SwipeDir::Down) {
+    const int page = std::max(120, samViewportH_ - 64);
+    const int next = std::clamp(samScrollY_ + (swipe == MappedInputManager::SwipeDir::Up ? page : -page), 0,
+                                std::max(0, samScrollMax_));
+    if (next != samScrollY_) {
+      samScrollY_ = next;
+      requestUpdate();
+    }
+    return true;
+  }
+#endif
+  return false;
 }
 
 void SettingsActivity::navigateButtons() {
@@ -911,9 +1222,7 @@ bool SettingsActivity::handleButtons() {
     return true;
   }
   if (mappedInput.wasReleased(MappedInputManager::Button::Back)) {
-    if (!categoryRoot_)
-      backToSamCategories();
-    else if (!usesMainTabBar()) {
+    if (!usesMainTabBar()) {
       SETTINGS.saveToFile();
       onGoHome();
     }
@@ -991,10 +1300,8 @@ const std::vector<SettingInfo>& SettingsActivity::settingsForCategory(const int 
 #ifdef SAMOS_LEGACY_PRODUCT
       return connectionSettings;
     case 3:
-      return fontSettings;
-    case 4:
       return librarySettings;
-    case 5:
+    case 4:
 #else
       return controlsSettings;
     case 3:
@@ -1007,8 +1314,7 @@ const std::vector<SettingInfo>& SettingsActivity::settingsForCategory(const int 
 std::array<int, SettingsActivity::categoryCount> SettingsActivity::accordionSettingCounts() const {
   return {static_cast<int>(displaySettings.size()),    static_cast<int>(readerSettings.size()),
 #ifdef SAMOS_LEGACY_PRODUCT
-          static_cast<int>(connectionSettings.size()), static_cast<int>(fontSettings.size()),
-          static_cast<int>(librarySettings.size()),
+          static_cast<int>(connectionSettings.size()), static_cast<int>(librarySettings.size()),
 #else
           static_cast<int>(controlsSettings.size()),
 #endif
@@ -1381,7 +1687,8 @@ void SettingsActivity::toggleCurrentSetting() {
   syncQuickResumeTimeoutForSleepScreen(sleepScreenChanged, quickResumeTimeoutChanged);
   SETTINGS.saveToFile();
 #ifdef SAMOS_PRODUCT
-  if (changedValuePtr == &CrossPointSettings::uiTheme || changedValuePtr == &CrossPointSettings::samUiFontSize) {
+  if (changedValuePtr == &CrossPointSettings::uiTheme || changedValuePtr == &CrossPointSettings::samUiFontSize ||
+                changedValuePtr == &CrossPointSettings::samUiFontFamily) {
 #else
   if (changedValuePtr == &CrossPointSettings::uiTheme) {
 #endif
@@ -1389,7 +1696,8 @@ void SettingsActivity::toggleCurrentSetting() {
   } else {
     rebuildSettingsLists();
 #ifdef SAMOS_LEGACY_PRODUCT
-    activeNav().selected = std::clamp(selectedSetting, 0, std::max(0, settingsCount - 1));
+    activeNav().selected =
+        samFlatIndex(selectedCategoryIndex, std::clamp(selectedSetting, 0, std::max(0, settingsCount - 1)));
 #else
     activeNav().selected = std::min(ringPos(), settingsCount);
 #endif
@@ -1478,7 +1786,6 @@ void SettingsActivity::releaseListsForMemoryHungryChild() {
 #ifdef SAMOS_LEGACY_PRODUCT
   std::vector<SettingInfo>().swap(librarySettings);
   std::vector<SettingInfo>().swap(connectionSettings);
-  std::vector<SettingInfo>().swap(fontSettings);
 #endif
   settingsCount = 0;
 }
@@ -1620,6 +1927,211 @@ std::string SettingsActivity::settingValueText(const SettingInfo& setting) {
   return "";
 }
 
+#ifdef SAMOS_LEGACY_PRODUCT
+void SettingsActivity::drawSamSettings(UiScreen& screen) {
+  const auto& theme = screen.theme();
+  auto& target = screen.target();
+  // No 「設定」 page title (v3.11 mockup): the status bar stays, the profile
+  // card moves up under it and stays fixed while the sections scroll below.
+  screen.insetContent(fui::Insets{theme.spaceSm, theme.spaceLg, theme.spaceSm, theme.spaceLg});
+  const int gap = std::max<int>(12, theme.spaceSm);
+  const int bodyHeight = target.lineHeight(theme.bodyText.font);
+  const int smallHeight = target.lineHeight(theme.smallText.font);
+#ifdef SAMOS_PRODUCT
+  // Same avatar edge as the old card (its height minus the old 18px pads,
+  // extra 44px included); only the frame shrinks, to 10px above/below the
+  // avatar, so the avatar is neither smaller nor clipped by the frame.
+  const int avatarSize = bodyHeight + smallHeight + gap + 44;
+#else
+  const int avatarSize = bodyHeight + smallHeight + gap;
+#endif
+  const int profileHeight = avatarSize + 20;
+  SamProfile::drawCard(screen, renderer, screen.takeTop(profileHeight, 18), ACTION_TAB_USER + 20, 0, avatarSize);
+
+  const fui::Rect viewport = screen.body();
+  const int rowHeight = std::clamp(bodyHeight + 24, 56, 80);
+  const int headingHeight = bodyHeight + 8;
+  constexpr int kHeadingGap = 8;
+  constexpr int kSectionGap = 24;
+  const int flatCount = samFlatCount();
+  if (static_cast<int>(rowValues_.size()) != flatCount) {
+    rowValues_.assign(static_cast<size_t>(flatCount), std::string());
+  }
+  if (flatCount > 0) nav.selected = std::clamp(static_cast<int>(nav.selected), 0, flatCount - 1);
+
+  // Virtual layout pass: total height (for the scroll clamp) and the
+  // selected row's span (button navigation pulls it into view; swipe
+  // scrolling does not move the selection, so it never snaps back).
+  int totalHeight = 0;
+  int selectedTop = 0;
+  int selectedBottom = 0;
+  {
+    int y = 0;
+    int flat = 0;
+    for (int category = 0; category < categoryCount; ++category) {
+      const int rows = static_cast<int>(settingsForCategory(category).size());
+      const int boxTop = y + headingHeight + kHeadingGap;
+      for (int i = 0; i < rows; ++i, ++flat) {
+        if (flat == nav.selected) {
+          selectedTop = boxTop + i * rowHeight - (i == 0 ? headingHeight + kHeadingGap : 0);
+          selectedBottom = boxTop + (i + 1) * rowHeight;
+        }
+      }
+      y = boxTop + rows * rowHeight + (category + 1 < categoryCount ? kSectionGap : 8);
+    }
+    totalHeight = y;
+  }
+  samViewportH_ = viewport.height;
+  samScrollMax_ = std::max(0, totalHeight - viewport.height);
+  if (nav.selected != samLastSelected_) {
+    if (selectedTop < samScrollY_) samScrollY_ = selectedTop;
+    if (selectedBottom > samScrollY_ + viewport.height) samScrollY_ = selectedBottom - viewport.height;
+  }
+  samLastSelected_ = nav.selected;
+  samScrollY_ = std::clamp(samScrollY_, 0, samScrollMax_);
+
+  const bool showFocus = showMainTabContentSelection();
+  int drawnRows = 0;
+  {
+    // Rows/boxes partially under the profile card or the tab bar are
+    // clipped to the viewport; their hit rects are clipped the same way.
+    GfxRenderer::ClipScope clip(renderer, viewport.x, viewport.y, viewport.width, viewport.height);
+    int y = viewport.y - samScrollY_;
+    int flat = 0;
+    for (int category = 0; category < categoryCount; ++category) {
+      const auto& settings = settingsForCategory(category);
+      const int rows = static_cast<int>(settings.size());
+      if (y + headingHeight > viewport.y && y < viewport.bottom()) {
+        auto heading = theme.bodyText;
+        heading.bold = true;
+        heading.maxLines = 1;
+        SamPageUi::Bold bold(renderer, 1);
+        target.text(fui::Rect{viewport.x, static_cast<int16_t>(y), viewport.width,
+                              static_cast<int16_t>(bodyHeight)},
+                    I18N.get(categoryNames[category]), heading);
+      }
+      const int boxTop = y + headingHeight + kHeadingGap;
+      const int boxHeight = rows * rowHeight;
+      const fui::Rect box{viewport.x, static_cast<int16_t>(boxTop), viewport.width,
+                          static_cast<int16_t>(boxHeight)};
+      if (box.bottom() > viewport.y && box.y < viewport.bottom()) {
+        target.fill(box, fui::Paint::solid(fui::Color::White), SamPageUi::CARD_RADIUS);
+        target.stroke(box, fui::Paint::solid(fui::Color::Black), 2, SamPageUi::CARD_RADIUS);
+        for (int i = 1; i < rows; ++i) {
+          const int16_t sepY = static_cast<int16_t>(boxTop + i * rowHeight);
+          if (sepY > viewport.y && sepY < viewport.bottom()) {
+            target.line({static_cast<int16_t>(box.x + 2), sepY},
+                        {static_cast<int16_t>(box.right() - 3), sepY}, 1,
+                        fui::Paint::solid(fui::Color::Black));
+          }
+        }
+      }
+      for (int i = 0; i < rows; ++i, ++flat) {
+        const int rowY = boxTop + i * rowHeight;
+        if (rowY + rowHeight <= viewport.y || rowY >= viewport.bottom()) continue;
+        ++drawnRows;
+        const SettingInfo& setting = settings[static_cast<size_t>(i)];
+        const bool focused = showFocus && flat == nav.selected;
+        const fui::Color ink = focused ? fui::Color::White : fui::Color::Black;
+        const fui::Color bg = focused ? fui::Color::Black : fui::Color::White;
+        if (focused) {
+          target.fill(fui::Rect{static_cast<int16_t>(box.x + 4), static_cast<int16_t>(rowY + 3),
+                                static_cast<int16_t>(box.width - 8), static_cast<int16_t>(rowHeight - 6)},
+                      fui::Paint::solid(fui::Color::Black), 10);
+        }
+        constexpr int kIconSize = 32;
+        const int iconX = box.x + 16;
+        drawSamSettingIcon(target, setting,
+                           fui::Rect{static_cast<int16_t>(iconX),
+                                     static_cast<int16_t>(rowY + (rowHeight - kIconSize) / 2), kIconSize,
+                                     kIconSize},
+                           ink, bg, theme.bodyText);
+        const int labelX = iconX + kIconSize + 12;
+        const int textY = rowY + (rowHeight - bodyHeight) / 2;
+        // Right side: a switch for on/off rows, value + chevron otherwise.
+        const auto labels = setting.enumLabels();
+        // Reading background is a toggle in storage but opens a menu
+        // (off / custom image), so it shows its value like an enum row.
+        const bool toggle = (setting.type == SettingType::TOGGLE &&
+                             setting.valuePtr != &CrossPointSettings::readingBackgroundEnabled) ||
+                            (setting.type == SettingType::ENUM && setting.enumStringValues.empty() &&
+                             labels.size() == 2 && labels[0] == StrId::STR_STATE_OFF &&
+                             labels[1] == StrId::STR_STATE_ON);
+        int labelRight = box.right() - 16;
+        if (toggle && (setting.valuePtr || setting.valueGetter)) {
+          const bool checked = setting.valuePtr ? SETTINGS.*(setting.valuePtr) != 0 : setting.valueGetter() != 0;
+          constexpr int kSwitchW = 52;
+          constexpr int kSwitchH = 30;
+          const fui::Rect track{static_cast<int16_t>(box.right() - 16 - kSwitchW),
+                                static_cast<int16_t>(rowY + (rowHeight - kSwitchH) / 2), kSwitchW, kSwitchH};
+          const int knob = kSwitchH - 8;
+          const int knobX = checked ? track.right() - knob - 4 : track.x + 4;
+          const fui::Rect knobRect{static_cast<int16_t>(knobX), static_cast<int16_t>(track.y + 4),
+                                   static_cast<int16_t>(knob), static_cast<int16_t>(knob)};
+          if (checked) {
+            target.fill(track, fui::Paint::solid(ink), kSwitchH / 2);
+            target.fill(knobRect, fui::Paint::solid(bg), static_cast<uint8_t>(knob / 2));
+          } else {
+            target.stroke(track, fui::Paint::solid(ink), 2, kSwitchH / 2);
+            target.stroke(knobRect, fui::Paint::solid(ink), 2, static_cast<uint8_t>(knob / 2));
+          }
+          labelRight = track.x - 12;
+        } else {
+          const int chevronX = box.right() - 16 - 14;
+          const int16_t mid = static_cast<int16_t>(rowY + rowHeight / 2);
+          target.line({static_cast<int16_t>(chevronX), static_cast<int16_t>(mid - 8)},
+                      {static_cast<int16_t>(chevronX + 9), mid}, 2, fui::Paint::solid(ink));
+          target.line({static_cast<int16_t>(chevronX + 9), mid},
+                      {static_cast<int16_t>(chevronX), static_cast<int16_t>(mid + 8)}, 2,
+                      fui::Paint::solid(ink));
+          rowValues_[static_cast<size_t>(flat)] = settingValueText(setting);
+          const std::string& value = rowValues_[static_cast<size_t>(flat)];
+          labelRight = chevronX - 10;
+          if (!value.empty()) {
+            auto valueStyle = theme.bodyText;
+            valueStyle.color = ink;
+            valueStyle.maxLines = 1;
+            valueStyle.align = fui::TextAlign::Right;
+            const int valueWidth = target.measureText(valueStyle.font, value.c_str(), valueStyle).width;
+            target.text(fui::Rect{static_cast<int16_t>(labelRight - valueWidth), static_cast<int16_t>(textY),
+                                  static_cast<int16_t>(valueWidth), static_cast<int16_t>(bodyHeight)},
+                        value.c_str(), valueStyle);
+            labelRight -= valueWidth + 12;
+          }
+        }
+        auto labelStyle = theme.bodyText;
+        labelStyle.color = ink;
+        labelStyle.maxLines = 1;
+        target.text(fui::Rect{static_cast<int16_t>(labelX), static_cast<int16_t>(textY),
+                              static_cast<int16_t>(std::max(0, labelRight - labelX)),
+                              static_cast<int16_t>(bodyHeight)},
+                    I18N.get(setting.nameId), labelStyle);
+        const int hitTop = std::max(rowY, static_cast<int>(viewport.y));
+        const int hitBottom = std::min(rowY + rowHeight, static_cast<int>(viewport.bottom()));
+        if (hitBottom - hitTop >= 24) {
+          screen.frame().hit(fui::Rect{box.x, static_cast<int16_t>(hitTop), box.width,
+                                       static_cast<int16_t>(hitBottom - hitTop)},
+                             ACTION_ROW, static_cast<int16_t>(flat), fui::InputTouch);
+        }
+      }
+      y = boxTop + boxHeight + kSectionGap;
+    }
+  }
+  if (samScrollMax_ > 0 && totalHeight > 0) {
+    // Scroll thumb in the side margin, like the mockup's right-edge bar.
+    const int thumbHeight = std::max(48, viewport.height * viewport.height / totalHeight);
+    const int thumbY = viewport.y + (viewport.height - thumbHeight) * samScrollY_ / samScrollMax_;
+    target.fill(fui::Rect{static_cast<int16_t>(viewport.right() + 10), static_cast<int16_t>(thumbY), 5,
+                          static_cast<int16_t>(thumbHeight)},
+                fui::Paint::solid(fui::Color::Black), 2);
+  }
+  // Publish the drawn page size for hold-to-page button navigation.
+  nav.visibleRows = std::max(1, viewport.height / rowHeight);
+  nav.onListRendered(0, drawnRows > 0 ? drawnRows : 1, true);
+  nav.drawnCount = flatCount;
+}
+#endif  // SAMOS_LEGACY_PRODUCT
+
 void SettingsActivity::buildScreen(UiScreen& screen) {
   const auto applyCheckbox = [](const SettingInfo& setting, fui::ListItem& item) {
     item.toggle = false;
@@ -1650,80 +2162,7 @@ void SettingsActivity::buildScreen(UiScreen& screen) {
       static_cast<int16_t>(renderer.getScreenHeight() - content.y - content.height), static_cast<int16_t>(content.x)});
 
 #ifdef SAMOS_LEGACY_PRODUCT
-  if (categoryRoot_) {
-    const auto& theme = screen.theme();
-    auto& target = screen.target();
-    screen.insetContent(fui::Insets{theme.spaceSm, theme.spaceLg, theme.spaceSm, theme.spaceLg});
-    const int gap = std::max<int>(12, theme.spaceSm);
-    const int pad = gap + gap / 2;
-    const int bodyHeight = target.lineHeight(theme.bodyText.font);
-    const int smallHeight = target.lineHeight(theme.smallText.font);
-    auto pageTitle = theme.titleText;
-    pageTitle.bold = true;
-    {
-      SamPageUi::Bold heading(renderer, 2);
-      target.text(screen.takeTop(target.lineHeight(theme.titleText.font), gap * 2), tr(STR_SETTINGS_TITLE), pageTitle);
-    }
-    // Profile card, then the categories as Boox-style icon cards in two columns.
-#ifdef SAMOS_PRODUCT
-    // Taller card, bigger avatar: drawCard sizes the avatar as
-    // profileHeight - pad*2, so the extra 44px all goes to the avatar.
-    // The category grid below re-derives its cell height from what remains.
-    const int profileHeight = bodyHeight + smallHeight + gap + pad * 2 + 44;
-#else
-    const int profileHeight = bodyHeight + smallHeight + gap + pad * 2;
-#endif
-    const int columns = content.width > content.height ? 3 : 2;
-    const int rows = (categoryCount + columns - 1) / columns;
-    const int baseCell = std::max(48, bodyHeight) + pad * 2;
-    const int roomy = (screen.body().height - profileHeight - gap * 2 * (rows + 1)) / rows;
-    const int cellHeight = std::clamp(roomy, baseCell, baseCell * 13 / 10);
-    const int needed = profileHeight + cellHeight * rows + gap * rows;
-    const int section = gap + std::clamp((screen.body().height - needed) / 3, 0, gap * 2);
-    SamProfile::drawCard(screen, renderer, screen.takeTop(profileHeight, section), ACTION_TAB_USER + 20);
-    const int selected = SamPageUi::syncNav(nav, categoryCount);
-    const bool focus = showMainTabContentSelection();
-    const freeink::Icon* icons[] = {&icon_sam_display_40, &icon_sam_reader_40, &icon_sam_network_40,
-                                    &icon_sam_fonts_40,   &icon_sam_folder_40, &icon_sam_system_40};
-    static_assert(sizeof(icons) / sizeof(icons[0]) == categoryCount);
-    const auto grid = screen.takeTop(cellHeight * rows + gap * (rows - 1), 0);
-    auto label = theme.bodyText;
-    label.maxLines = 1;
-    for (int i = 0; i < categoryCount; ++i) {
-      const auto rect = SamPageUi::uiRect(
-          SamPageLayout::cell(Rect{grid.x, grid.y, grid.width, grid.height}, i, categoryCount, gap, columns));
-      SamPageUi::card(target, rect, focus && selected == i);
-      screen.frame().hit(rect, ACTION_ROW, i, fui::InputTouch);
-      const int middle = rect.y + rect.height / 2;
-      SamPageUi::pageIcon(target, renderer, rect.x + pad, middle, *icons[i]);
-      const int x = rect.x + pad + icons[i]->w + gap;
-      target.text(fui::Rect{static_cast<int16_t>(x), static_cast<int16_t>(middle - bodyHeight / 2),
-                            static_cast<int16_t>(rect.right() - x - pad), static_cast<int16_t>(bodyHeight)},
-                  I18N.get(categoryNames[i]), label);
-    }
-    return;
-  }
-  for (size_t i = 0; i < rowItems_.size(); ++i) {
-    auto& item = rowItems_[i];
-    item.toggle = false;
-    rowValues_[i] = categoryRoot_ ? "" : settingValueText((*currentSettings)[i]);
-    item.value = rowValues_[i].empty() ? nullptr : rowValues_[i].c_str();
-    if (!categoryRoot_) applyCheckbox((*currentSettings)[i], item);
-  }
-  fui::ListProps productProps;
-  productProps.items = rowItems_.data();
-  productProps.count = static_cast<uint16_t>(rowItems_.size());
-  productProps.action = ACTION_ROW;
-  productProps.inputMask = fui::InputTouch;
-  productProps.labelText = screen.theme().bodyText;
-  productProps.labelText.maxLines = 2;
-  productProps.subtitleText = screen.theme().smallText;
-  productProps.subtitleText.maxLines = 2;
-  productProps.rowGap = std::max<int16_t>(6, screen.theme().listRowGap);
-  syncListViewport(screen, productProps);
-  if (usesMainTabBar() && !showMainTabContentSelection()) productProps.selectedIndex = -1;
-  GfxRenderer::SyntheticBoldScope productBold(renderer, CrossPointSettings::SYNTHETIC_BOLD_OFF);
-  screen.list(productProps);
+  drawSamSettings(screen);
   return;
 #endif
   if (usesAccordion()) {
@@ -1812,13 +2251,11 @@ void SettingsActivity::drawChrome() {
   // indicator; the rest of the screen renders through the app.
   // Version rides in the header's trailing label slot: the footer position
   // conflicts with button hints on non-touch devices.
-  drawPageHeader(Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight},
-#ifdef SAMOS_LEGACY_PRODUCT
-                 categoryRoot_ ? tr(STR_SETTINGS_TITLE) : I18N.get(categoryNames[selectedCategoryIndex]),
-                 categoryRoot_ ? CROSSPOINT_VERSION : nullptr);
-#else
-                 tr(STR_SETTINGS_TITLE), CROSSPOINT_VERSION);
-#endif
+  // With the main tab bar this draws the status bar + bottom tabs and the
+  // title is not shown (the v3.11 page has no 「設定」 heading); the title
+  // only surfaces in the non-tab header fallback.
+  drawPageHeader(Rect{0, metrics.topPadding, pageWidth, metrics.headerHeight}, tr(STR_SETTINGS_TITLE),
+                 CROSSPOINT_VERSION);
 }
 
 void SettingsActivity::drawFooter() {
