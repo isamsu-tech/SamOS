@@ -97,6 +97,63 @@ const char* tabLabelFor(const int tab) {
   return tr(STR_LIBRARY_TAB_RECENT);
 }
 
+#ifdef SAMOS_LEGACY_PRODUCT
+// Format badges for list rows: the book type as one letter in a rounded
+// frame (E=EPUB, T=TXT, M=MD, X=XTC), replacing both the generic file icon
+// and the "EPUB -" text the value column used to carry, so the title gets
+// that width back. 32x32 Mask1 (bit 0 = draw), same convention as the
+// generated list icons; the frame is x/y 3..28, radius 6, 2 px stroke.
+static const uint8_t kFormatBadgeEBits[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0xFF,
+    0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x7F, 0xFE, 0x1F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xE0, 0x07, 0xE7, 0xE7, 0xE0, 0x07, 0xE7,
+    0xE7, 0xE7, 0xFF, 0xE7, 0xE7, 0xE7, 0xFF, 0xE7, 0xE7, 0xE7, 0xFF, 0xE7, 0xE7, 0xE0, 0x1F, 0xE7,
+    0xE7, 0xE0, 0x1F, 0xE7, 0xE7, 0xE7, 0xFF, 0xE7, 0xE7, 0xE7, 0xFF, 0xE7, 0xE7, 0xE7, 0xFF, 0xE7,
+    0xE7, 0xE0, 0x07, 0xE7, 0xE7, 0xE0, 0x07, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xF1, 0xFF, 0xFF, 0x8F, 0xF8, 0x7F, 0xFE, 0x1F, 0xFC, 0x00, 0x00, 0x3F,
+    0xFF, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+static const uint8_t kFormatBadgeTBits[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0xFF,
+    0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x7F, 0xFE, 0x1F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xE0, 0x07, 0xE7, 0xE7, 0xE0, 0x07, 0xE7,
+    0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7,
+    0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7,
+    0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFE, 0x7F, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xF1, 0xFF, 0xFF, 0x8F, 0xF8, 0x7F, 0xFE, 0x1F, 0xFC, 0x00, 0x00, 0x3F,
+    0xFF, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+static const uint8_t kFormatBadgeMBits[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0xFF,
+    0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x7F, 0xFE, 0x1F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xC7, 0xE3, 0xE7,
+    0xE7, 0xC3, 0xC3, 0xE7, 0xE7, 0xC1, 0xC3, 0xE7, 0xE7, 0xC8, 0x03, 0xE7, 0xE7, 0xCC, 0x13, 0xE7,
+    0xE7, 0xCE, 0x33, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7,
+    0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xCF, 0xF3, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xF1, 0xFF, 0xFF, 0x8F, 0xF8, 0x7F, 0xFE, 0x1F, 0xFC, 0x00, 0x00, 0x3F,
+    0xFF, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+static const uint8_t kFormatBadgeXBits[] = {
+    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x80, 0x01, 0xFF,
+    0xFC, 0x00, 0x00, 0x3F, 0xF8, 0x7F, 0xFE, 0x1F, 0xF1, 0xFF, 0xFF, 0x8F, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xE7, 0xFF, 0xFF, 0xE7, 0xE7, 0xE7, 0xE7, 0xE7, 0xE7, 0xE3, 0xC7, 0xE7,
+    0xE7, 0xF1, 0x8F, 0xE7, 0xE7, 0xF1, 0x8F, 0xE7, 0xE7, 0xF8, 0x1F, 0xE7, 0xE7, 0xFC, 0x3F, 0xE7,
+    0xE7, 0xFC, 0x3F, 0xE7, 0xE7, 0xF8, 0x1F, 0xE7, 0xE7, 0xF1, 0x8F, 0xE7, 0xE7, 0xF1, 0x8F, 0xE7,
+    0xE7, 0xE3, 0xC7, 0xE7, 0xE7, 0xE7, 0xE7, 0xE7, 0xE7, 0xFF, 0xFF, 0xE7, 0xF3, 0xFF, 0xFF, 0xCF,
+    0xF3, 0xFF, 0xFF, 0xCF, 0xF1, 0xFF, 0xFF, 0x8F, 0xF8, 0x7F, 0xFE, 0x1F, 0xFC, 0x00, 0x00, 0x3F,
+    0xFF, 0x80, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
+};
+fui::BitmapRef formatBadgeFor(const std::string& path) {
+  const uint8_t* bits = FsHelpers::hasEpubExtension(path)       ? kFormatBadgeEBits
+                        : FsHelpers::hasTxtExtension(path)      ? kFormatBadgeTBits
+                        : FsHelpers::hasMarkdownExtension(path) ? kFormatBadgeMBits
+                        : FsHelpers::hasXtcExtension(path)      ? kFormatBadgeXBits
+                                                                : nullptr;
+  if (!bits) return {};
+  return fui::BitmapRef{bits, 32, 32, fui::BitmapFormat::Mask1};
+}
+#endif
+
 }  // namespace
 
 LibraryListActivity::LibraryListActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -551,8 +608,9 @@ void LibraryListActivity::promptDeleteBook(const int entry) {
 void LibraryListActivity::promptDeleteBookByPath(const std::string& path, const std::string& title) {
   // The dialog and the delete both want the card; reopen when we resume.
   index.close();
-  auto confirmation =
-      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, tr(STR_DELETE) + std::string("? "), title);
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(
+      renderer, mappedInput, tr(STR_DELETE) + std::string("? "), title, ConfirmationActivity::BodyPlacement::Page,
+      /*confirmOnly=*/true);  // v3.12: one confirmation, no 取消 option
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: delete confirmation");
     if (!index.open(library::libraryIndexPath())) LOG_ERR("LIB", "cannot reopen library index");
@@ -802,8 +860,9 @@ void LibraryListActivity::promptDeleteChecked() {
   char heading[96];
   snprintf(heading, sizeof(heading), tr(STR_SAM_MULTI_DELETE_CONFIRM),
            static_cast<unsigned>(multiPaths.size()));
-  auto confirmation =
-      makeUniqueNoThrow<ConfirmationActivity>(renderer, mappedInput, std::string(heading), std::string());
+  auto confirmation = makeUniqueNoThrow<ConfirmationActivity>(
+      renderer, mappedInput, std::string(heading), std::string(), ConfirmationActivity::BodyPlacement::Page,
+      /*confirmOnly=*/true);  // v3.12: one confirmation, no 取消 option
   if (!confirmation) {
     LOG_ERR("LIB", "OOM: multi-delete confirmation");
     return;
@@ -864,6 +923,9 @@ void LibraryListActivity::finishDelete(const bool cancelled) {
     resetAfterRebuild();
   }
   requestUpdate(true);
+  // v3.12: a clean delete goes straight back to the shelf — no second OK
+  // notice. Cancelled/failed deletes keep their result notice.
+  if (!cancelled && failed == 0) return;
   char body[96];
   if (cancelled) {
     snprintf(body, sizeof(body), tr(STR_SAM_BATCH_CANCELLED), static_cast<unsigned>(done));
@@ -1396,9 +1458,16 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
   props.valueText = screen.theme().smallText;
   props.valueText.bold = false;
   props.valueText.maxLines = 1;
-  props.valueInset = 20;
+  props.valueInset = 8;
   props.valueMaxWidth = 0;
-  props.textGap = 14;
+  props.textGap = 10;
+#ifdef SAMOS_LEGACY_PRODUCT
+  // Full-width rows (v3.50): the theme's 20 px row padding plus the shelf's
+  // side inset truncated titles early. 6 px keeps the badge/value clear of
+  // the edges and the scroll track (6 px wide at the band edge, value ends
+  // sidePadding+valueInset = 14 px in) while giving the title the rest.
+  props.sidePadding = 6;
+#endif
   // Breathing room between rows; the dense theme default packs the two-line
   // rows edge-to-edge.
   props.rowGap = std::max<int16_t>(screen.theme().listRowGap, 6);
@@ -1462,32 +1531,31 @@ void LibraryListActivity::buildRows(UiScreen& screen) {
 
     item.label = title.c_str();
 #ifdef SAMOS_LEGACY_PRODUCT
-    // Trailing format/progress, same data the cover shelf prints under each
-    // cover, so list mode loses no information.
+    // Trailing progress only: the format now rides the row's E/T/M/X badge
+    // (below), so the value column no longer repeats "EPUB -" and the title
+    // keeps that width.
     std::string& value = winValues[static_cast<size_t>(rows)];
     value.clear();
     if (!groupsCollapsed) {
       std::string path;
       if (entryPath(entry, path)) {
-        const char* format = FsHelpers::hasEpubExtension(path)       ? "EPUB"
-                             : FsHelpers::hasTxtExtension(path)      ? "TXT"
-                             : FsHelpers::hasMarkdownExtension(path) ? "MD"
-                             : FsHelpers::hasXtcExtension(path)      ? "XTC"
-                                                                     : "";
         char buf[56];
         const auto* stats = READING_STATS.findMatchingBookForPath(path);
         if (stats)
-          snprintf(buf, sizeof(buf), tr(STR_SAM_BOOK_PROGRESS), format,
+          snprintf(buf, sizeof(buf), tr(STR_SAM_LEGACY_READ_PROGRESS),
                    static_cast<unsigned>(stats->lastProgressPercent));
         else
-          snprintf(buf, sizeof(buf), tr(STR_SAM_BOOK_UNREAD), format);
+          snprintf(buf, sizeof(buf), "%s", tr(STR_SAM_READ_UNREAD));
         value = buf;
         item.value = value.c_str();
+        item.icon = formatBadgeFor(path);
       }
     }
 #endif
-    // Group headings stay bare; every book row gets its file-type icon.
-    if (!groupsCollapsed && !rowFile.empty()) item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
+    // Group headings stay bare; every book row gets its file-type icon
+    // (SamOS rows already carry the format badge set above).
+    if (!item.icon && !groupsCollapsed && !rowFile.empty())
+      item.icon = listIconFor(UITheme::getFileIcon(rowFile), 32);
     item.actionValue = static_cast<int16_t>(entry);
     winItems.push_back(item);
     rows++;
@@ -1625,7 +1693,11 @@ void LibraryListActivity::buildSamShelf(UiScreen& screen) {
       fui::Insets{static_cast<int16_t>(bounds.y), static_cast<int16_t>(bounds.x),
                   static_cast<int16_t>(renderer.getScreenHeight() - bounds.y - bounds.height),
                   static_cast<int16_t>(renderer.getScreenWidth() - bounds.x - bounds.width)});
-  screen.insetContent(fui::Insets{theme.spaceSm, theme.spaceLg, theme.spaceSm, theme.spaceLg});
+  const bool listMode = InxGridGeometry::layoutFrom(SETTINGS.inxLibraryLayout) == InxItemLayout::List;
+  // List mode runs nearly edge to edge (v3.50): 6 px a side instead of
+  // spaceLg, so titles truncate later; the cover shelf keeps its air.
+  const int16_t sideInset = listMode ? static_cast<int16_t>(6) : theme.spaceLg;
+  screen.insetContent(fui::Insets{theme.spaceSm, sideInset, theme.spaceSm, sideInset});
   const int gap = std::max<int>(6, theme.spaceSm);
   const int labelHeight = screen.target().lineHeight(theme.smallText.font);
   const int count = bookRowCount();
@@ -1647,7 +1719,6 @@ void LibraryListActivity::buildSamShelf(UiScreen& screen) {
   auto countStyle = theme.smallText;
   countStyle.align = fui::TextAlign::Right;
   screen.target().text(countRect, position, countStyle);
-  const bool listMode = InxGridGeometry::layoutFrom(SETTINGS.inxLibraryLayout) == InxItemLayout::List;
   if (multiSelect) {
     // Multi-select toolbar replaces the filter row: 已選 N 項, then
     // 新增資料夾 / 複製 / 移動 / 刪除 / 全選 / 取消 (two rows of three).

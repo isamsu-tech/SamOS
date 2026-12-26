@@ -26,6 +26,7 @@
 #include "XiaozhiProtocol.h"
 #include "activities/apps/todo/TodoMcp.h"
 #include "network/WifiPowerSaveGuard.h"
+#include "sam/SamBtAudio.h"
 
 // SamOS Xiaozhi AI client.
 //
@@ -45,7 +46,11 @@
 //      server replies hello with session_id and its downlink sample rate
 //      (typically 24 kHz). Push-to-talk: listen start (manual) -> binary
 //      Opus uplink -> listen stop; server answers stt, then tts
-//      start/sentence_start/stop around binary Opus downlink.
+//      start/sentence_start/stop around binary Opus downlink. Typed
+//      text uses listen state "detect" with a "text" field (the
+//      wake-word-detected message in docs/websocket.md); the server
+//      treats non-wake-word text as the user's utterance and answers
+//      with the same stt/tts flow, so no audio uplink is needed.
 //   Firmware offers in the OTA response are ignored: SamOS has no OTA
 //   partition and never self-updates from this service.
 //
@@ -374,6 +379,7 @@ struct Client::Impl {
   int16_t downlinkPcm[5760];  // 120 ms at 48 kHz, the largest Opus frame
   int16_t resampled[2048];
 
+  bool awaitingTextEcho = false;  // typed text sent; swallow its stt echo
   Snapshot snap;  // worker-owned copy, published on change
   uint32_t decodeFrames = 0;  // TTS frames this playback (first-frame log)
   uint32_t phaseSinceMs = 0;
@@ -400,6 +406,7 @@ struct Client::Impl {
   void abortUtterance(const char* why);
   bool decodeAndPlay(Client& client, const uint8_t* packet, size_t len);
   bool listenOnce(Client& client);
+  bool sendTextOnce(Client& client, const std::string& text);
   bool connectFlow(Client& client);
   void sessionLoop(Client& client);
   void cleanupAudio();
@@ -891,7 +898,15 @@ void Client::Impl::handleJson(Client& client, const std::string& text) {
   const std::string type = doc["type"] | "";
   if (type == "stt") {
     if (snap.phase != Phase::Listening && snap.phase != Phase::Thinking) return;
+    if (awaitingTextEcho && snap.phase == Phase::Thinking) {
+      // Echo of typed text (the server may normalize punctuation):
+      // keep what the user typed on screen, just refresh the watchdog.
+      awaitingTextEcho = false;
+      setPhase(client, Phase::Thinking);
+      return;
+    }
     snap.userText = doc["text"] | "";
+    ++snap.userTurnSeq;
     snap.assistantText.clear();
     setPhase(client, Phase::Thinking);
   } else if (type == "tts") {
@@ -900,6 +915,7 @@ void Client::Impl::handleJson(Client& client, const std::string& text) {
     if (snap.phase == Phase::Listening) return;
     const std::string state = doc["state"] | "";
     if (state == "start") {
+      awaitingTextEcho = false;  // reply began; no stt echo is coming
       snap.assistantText.clear();
       lastAudioMs = millis();
       setPhase(client, Phase::Speaking);
@@ -1030,7 +1046,15 @@ bool Client::Impl::ensureAudioSession(Client& client, const char* why) {
   // Teardown clears utterance state; a rebuild triggered from
   // beginUtterance must not lose the in-progress reply marker.
   const bool wasUtterance = utteranceActive.load(std::memory_order_acquire);
-  for (int attempt = 0; attempt < 2; ++attempt) {
+  // Max 3 retries (4 attempts total) with growing backoff, then stop
+  // and surface the failure -- never loop forever draining power.
+  for (int attempt = 0; attempt < 4; ++attempt) {
+    if (attempt > 0) {
+      snap.errorDetail = "麥克風重試 " + std::to_string(attempt) + "/3";
+      publish(client);
+      LOG_INF("XZ", "audio session retry %d/3 why=%s", attempt, why);
+      delay(250 * attempt);  // 250/500/750 ms backoff
+    }
     teardownAudioSession(why);
     if (speakerBegun) {
       // Previous playback task still alive: do not claim over it.
@@ -1040,7 +1064,6 @@ bool Client::Impl::ensureAudioSession(Client& client, const char* why) {
       delay(250);
       continue;
     }
-    if (attempt > 0) delay(250);  // module settle after UART close
     logHeap(why);
     if (!speaker.begin()) {
       lastSpeakerError = heapDetail("SPK_BEGIN");
@@ -1096,6 +1119,7 @@ bool Client::Impl::ensureAudioSession(Client& client, const char* why) {
     }
     playing = true;
     if (wasUtterance) utteranceActive.store(true, std::memory_order_release);
+    snap.errorDetail.clear();
     LOG_INF("XZ", "full-duplex audio session up why=%s attempt %d (stack free min %u)", why, attempt,
             stackFreeBytes());
     logHeap("audio-session-up");
@@ -1237,6 +1261,12 @@ bool Client::Impl::listenOnce(Client& client) {
       return false;
     }
   }
+  // Headphone connected: module is in music (A2DP) mode where no
+  // mic path is fed -- switch to call (SCO) mode for the utterance
+  // so the headphone mic reaches I2S RX (stock call_mode_task).
+  const bool headphoneCall = SamBtAudio::connected() && SamBtAudio::setCallMode(true);
+  if (SamBtAudio::connected())
+    LOG_INF("XZ", "headphone listen: call mode %s", headphoneCall ? "on" : "FAILED");
   // Drain stale RX samples captured while idle/speaking so the
   // utterance starts at the key press, not up to a DMA ring earlier.
   {
@@ -1254,6 +1284,7 @@ bool Client::Impl::listenOnce(Client& client) {
   snap.listenMs = 0;
   snap.level = 0;
   snap.assistantText.clear();
+  awaitingTextEcho = false;
   setPhase(client, Phase::Listening);
   // Boundary log: v1.7's crash report ended at "hello ok" with no
   // utterance log, so the next report must bracket listenOnce exactly.
@@ -1264,18 +1295,41 @@ bool Client::Impl::listenOnce(Client& client) {
   uint32_t framesSent = 0;
   bool ok = true;
   bool sentAny = false;
-  while (client.talkHeld_.load(std::memory_order_acquire) &&
-         !client.shutdown_.load(std::memory_order_acquire) && millis() - startedMs < kMaxListenMs) {
+  // Diagnostics (v3.18, utterance sometimes truncated to first word):
+  // distinguish early key release / mic silence / short reads / send
+  // failure from the log alone.
+  uint32_t samplesRead = 0;
+  uint32_t zeroReads = 0;
+  uint32_t zeroStreak = 0;
+  uint32_t voicedFrames = 0;
+  uint32_t bytesSent = 0;
+  int maxPeak = 0;
+  uint32_t tailFrames = 0;  // frames captured after key release
+  while (!client.shutdown_.load(std::memory_order_acquire) && millis() - startedMs < kMaxListenMs &&
+         (client.talkHeld_.load(std::memory_order_acquire) || (sentAny && tailFrames < 6))) {
+    if (!client.talkHeld_.load(std::memory_order_acquire)) ++tailFrames;
     // Fill one 60 ms frame. Metalio mic.read returns at most 32 samples.
+    // Tail frames fill fully even after release so the last syllable
+    // is captured, not padded over (360 ms tail).
     size_t filled = 0;
     int peak = 0;
-    while (filled < kUplinkFrameSamples && client.talkHeld_.load(std::memory_order_acquire) &&
-           !client.shutdown_.load(std::memory_order_acquire)) {
+    while (filled < kUplinkFrameSamples && !client.shutdown_.load(std::memory_order_acquire)) {
       const int got = mic.read(uplinkPcm + filled, std::min<size_t>(32, kUplinkFrameSamples - filled), 20);
       if (got < 0) {
         ok = false;
         break;
       }
+      if (got == 0) {
+        ++zeroReads;
+        if (++zeroStreak > 200) {  // mic stalled ~4 s: fail, don't hang
+          ok = false;
+          break;
+        }
+        if (!client.talkHeld_.load(std::memory_order_acquire) && tailFrames > 0) break;
+        continue;
+      }
+      zeroStreak = 0;
+      samplesRead += static_cast<uint32_t>(got);
       for (int i = 0; i < got; ++i) {
         const int v = uplinkPcm[filled + i] < 0 ? -uplinkPcm[filled + i] : uplinkPcm[filled + i];
         if (v > peak) peak = v;
@@ -1302,6 +1356,9 @@ bool Client::Impl::listenOnce(Client& client) {
       LOG_INF("XZ", "first uplink frame: %d bytes (stack free min %u)", packetLen, stackFreeBytes());
     }
     sentAny = true;
+    if (peak > maxPeak) maxPeak = peak;
+    if (peak > 500) ++voicedFrames;
+    if (packetLen > 0) bytesSent += static_cast<uint32_t>(packetLen);
     // Service ping/close between frames; server audio is not expected
     // while listening and is dropped if it arrives.
     std::string payload;
@@ -1320,12 +1377,18 @@ bool Client::Impl::listenOnce(Client& client) {
     }
   }
 
-  LOG_INF("XZ", "listen end: %u frames, ok=%d (stack free min %u)", static_cast<unsigned>(framesSent),
-          ok ? 1 : 0, stackFreeBytes());
+  LOG_INF("XZ",
+          "listen end: %u frames (%u voiced, tail %u), %lu ms, samples %u, zeroReads %u, "
+          "maxPeak %d, bytes %u, ok=%d (stack free min %u)",
+          static_cast<unsigned>(framesSent), static_cast<unsigned>(voicedFrames),
+          static_cast<unsigned>(tailFrames), static_cast<unsigned long>(millis() - startedMs),
+          static_cast<unsigned>(samplesRead), static_cast<unsigned>(zeroReads), maxPeak,
+          static_cast<unsigned>(bytesSent), ok ? 1 : 0, stackFreeBytes());
   // RX stays enabled (full-duplex session); disabling it here is
   // what preceded every TTS speaker failure through v2.0.
   snap.listenMs = millis() - startedMs;
   snap.level = 0;
+  if (headphoneCall) SamBtAudio::setCallMode(false);  // TTS via A2DP
   if (!ok) {
     setPhase(client, Phase::Error, ErrorCode::Disconnected);
     return false;
@@ -1350,6 +1413,39 @@ bool Client::Impl::listenOnce(Client& client) {
   // nothing is created, enabled, disabled or recycled here, so TTS
   // start cannot fail the way the per-utterance toggling did.
   logHeap("listen-end");
+  setPhase(client, Phase::Thinking);
+  return true;
+}
+
+// Typed-text utterance: listen/detect carrying the text (see the
+// protocol note at the top). Barges in over a reply like push-to-talk
+// does. Returns false when the session is broken.
+bool Client::Impl::sendTextOnce(Client& client, const std::string& text) {
+  if (snap.phase == Phase::Speaking || snap.phase == Phase::Thinking ||
+      utteranceActive.load(std::memory_order_acquire)) {
+    wsSendText("{\"session_id\":\"" + wire::jsonEscape(sessionId) +
+               "\",\"type\":\"abort\",\"reason\":\"wake_word_detected\"}");
+    abortUtterance("text-barge-in");
+  }
+  const std::string msg = "{\"session_id\":\"" + wire::jsonEscape(sessionId) +
+                          "\",\"type\":\"listen\",\"state\":\"detect\",\"text\":\"" + wire::jsonEscape(text) + "\"}";
+  if (!wsSendText(msg)) {
+    // Socket died while typing (idle close is common): keep the text
+    // queued so the retry tap reconnects and sends it, instead of
+    // making the user retype. No generation bump: no auto-reconnect
+    // loop if the server keeps dropping the session.
+    std::lock_guard<std::mutex> lock(client.pendingTextMutex_);
+    if (client.pendingText_.empty()) client.pendingText_ = text;
+    setPhase(client, Phase::Error, ErrorCode::Disconnected);
+    return false;
+  }
+  LOG_INF("XZ", "text sent: %u bytes", static_cast<unsigned>(text.size()));
+  snap.userText = text;
+  ++snap.userTurnSeq;
+  snap.assistantText.clear();
+  snap.listenMs = 0;
+  snap.level = 0;
+  awaitingTextEcho = true;
   setPhase(client, Phase::Thinking);
   return true;
 }
@@ -1452,7 +1548,16 @@ void Client::Impl::sessionLoop(Client& client) {
       return;
     }
     const Phase phase = snap.phase;
-    if (phase == Phase::Error) return;  // workerMain waits for talk/reconnect
+    if (phase == Phase::Error) return;  // workerMain waits for talk/reconnect/text
+    // Queued typed text goes out before push-to-talk so a talk press
+    // right after submitting cannot abort the text reply instead.
+    if (phase == Phase::Ready || phase == Phase::Thinking || phase == Phase::Speaking) {
+      std::string text;
+      if (client.takePendingText(text)) {
+        if (!sendTextOnce(client, text)) return;
+        continue;
+      }
+    }
     if (client.talkHeld_.load(std::memory_order_acquire) &&
         (phase == Phase::Ready || phase == Phase::Thinking || phase == Phase::Speaking)) {
       if (phase == Phase::Speaking || phase == Phase::Thinking ||
@@ -1544,6 +1649,7 @@ bool Client::start() {
   shutdown_.store(false, std::memory_order_release);
   reconnect_.store(false, std::memory_order_release);
   talkHeld_.store(false, std::memory_order_release);
+  clearPendingText();  // never send text typed in a previous page visit
   if (!impl_) {
     // Impl carries the 64 KB PCM ring plus codec/audio objects; prefer
     // PSRAM, fall back to internal heap. Placement-new because Impl has
@@ -1595,6 +1701,7 @@ bool Client::start() {
 void Client::stop() {
   shutdown_.store(true, std::memory_order_release);
   talkHeld_.store(false, std::memory_order_release);
+  clearPendingText();
   // Bounded join: every worker wait is interruptible or time-capped
   // (HTTP abort callback, socket timeouts, ring flags). 20 s covers a
   // worst-case TLS handshake + activation poll cycle.
@@ -1617,6 +1724,33 @@ void Client::setVolume(uint8_t percent) {
   // is applied at beginUtterance and live during a reply.
   if (impl_ && impl_->speakerBegun && impl_->utteranceActive.load(std::memory_order_acquire))
     impl_->speaker.setVolume(percent);
+}
+
+bool Client::sendText(std::string text) {
+  const size_t first = text.find_first_not_of(" \t\r\n");
+  if (first == std::string::npos) return false;  // empty / whitespace only
+  const size_t last = text.find_last_not_of(" \t\r\n");
+  text = text.substr(first, last - first + 1);
+  if (!running() || shutdown_.load(std::memory_order_acquire)) return false;
+  {
+    std::lock_guard<std::mutex> lock(pendingTextMutex_);
+    pendingText_ = std::move(text);
+  }
+  pendingTextGen_.fetch_add(1, std::memory_order_acq_rel);
+  return true;
+}
+
+bool Client::takePendingText(std::string& out) {
+  std::lock_guard<std::mutex> lock(pendingTextMutex_);
+  if (pendingText_.empty()) return false;
+  out = std::move(pendingText_);
+  pendingText_.clear();
+  return true;
+}
+
+void Client::clearPendingText() {
+  std::lock_guard<std::mutex> lock(pendingTextMutex_);
+  pendingText_.clear();
 }
 
 Snapshot Client::snapshot() const {
@@ -1650,6 +1784,7 @@ void Client::workerMain() {
   logHeap("worker-start");
   if (!im.ensureAudioSession(*this, "prestart"))
     LOG_ERR("XZ", "audio session prestart failed: %s (retry at connect/TTS)", im.lastSpeakerError.c_str());
+  uint32_t textGenTried = pendingTextGen_.load(std::memory_order_acquire);
   while (!shutdown_.load(std::memory_order_acquire)) {
     reconnect_.store(false, std::memory_order_release);
     if (im.connectFlow(*this)) {
@@ -1659,15 +1794,23 @@ void Client::workerMain() {
     }
     if (shutdown_.load(std::memory_order_acquire)) break;
     if (reconnect_.load(std::memory_order_acquire)) continue;
-    // Error / NoWifi: wait for push-to-talk or an explicit reconnect.
-    // The talk key must be released first so a held key does not spin
-    // reconnect attempts; the press that follows starts a fresh flow
-    // and, if it connects, the still-held key begins listening.
+    // Error / NoWifi: wait for push-to-talk, an explicit reconnect, or
+    // queued typed text. The talk key must be released first so a held
+    // key does not spin reconnect attempts; the press that follows
+    // starts a fresh flow and, if it connects, the still-held key
+    // begins listening. Queued text gets one reconnect attempt per
+    // submission (generation check), then waits like everything else;
+    // it is sent by sessionLoop once connected.
     bool talkWasHeld = talkHeld_.load(std::memory_order_acquire);
     while (!shutdown_.load(std::memory_order_acquire) && !reconnect_.load(std::memory_order_acquire)) {
       const bool held = talkHeld_.load(std::memory_order_acquire);
       if (!held) talkWasHeld = false;
       if (held && !talkWasHeld) break;
+      const uint32_t gen = pendingTextGen_.load(std::memory_order_acquire);
+      if (gen != textGenTried && hasPendingText()) {
+        textGenTried = gen;
+        break;
+      }
       delay(20);
     }
   }

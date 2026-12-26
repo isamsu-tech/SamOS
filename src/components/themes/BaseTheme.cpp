@@ -937,7 +937,8 @@ void BaseTheme::drawHeader(const GfxRenderer& renderer, Rect rect, const char* t
 }
 
 void BaseTheme::drawHeaderWithStyle(const GfxRenderer& renderer, Rect rect, const char* title, const char* subtitle,
-                                    const bool backButton, const bool upstreamStyle, const bool showClock) {
+                                    const bool backButton, const bool upstreamStyle, const bool showClock,
+                                    const int titleFontIdOverride) {
   // Every activity header renders through the FreeInkUI header + battery
   // indicator components, styled by the active theme's tokens (padding,
   // centering, underline). Non-interactive frame: no hit rects registered.
@@ -956,6 +957,12 @@ void BaseTheme::drawHeaderWithStyle(const GfxRenderer& renderer, Rect rect, cons
   // small font like the legacy headers; the uiScale small font is for list
   // subtitles.
   ui.target.setFont(fui::GfxRendererTarget::FONT_SMALL, SMALL_FONT_ID);
+  // Title font override after the token refresh: tokens derive from the
+  // body line height, so the shared tokens stay on the uiScale sizes and
+  // only this header's title slot changes.
+  if (titleFontIdOverride != 0) {
+    ui.target.setFont(fui::GfxRendererTarget::FONT_TITLE, titleFontIdOverride);
+  }
 #ifdef SAMOS_PRODUCT
   // Clock at the unified UI_10 size (the percentage is overlaid
   // one step smaller by drawHeaderBatteryPercent, v3.1).
@@ -988,7 +995,8 @@ void BaseTheme::drawHeaderWithStyle(const GfxRenderer& renderer, Rect rect, cons
   if (showBackButton) {
     props.leadingIcon = fui::bitmapFromIcon(icon_header_back_32);
     props.leadingAction = 1;  // any non-NO_ACTION id: paints the button, routing is via HeaderBackTapTarget
-    const int titleWidth = renderer.getTextWidth(uiScaleSpec(upstreamStyle).titleFontId, title);
+    const int titleWidth = renderer.getTextWidth(
+        titleFontIdOverride != 0 ? titleFontIdOverride : uiScaleSpec(upstreamStyle).titleFontId, title);
     HeaderBackTapTarget::setLeading(band.x, band.y, band.width, band.height, 4 + backBtnSize + titleWidth + 24);
   } else {
     HeaderBackTapTarget::clear();

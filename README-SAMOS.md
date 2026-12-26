@@ -6,7 +6,7 @@ SamOS is a Traditional-Chinese (zh-TW) e-reader firmware for the
 CrossPoint derivative). Upstream license and attribution are retained;
 see `LICENSE` and `licenses/`.
 
-Current published source: **v3.4** (`0.3.4-dev` in `platformio.ini`).
+Current published source: **v3.52** (`0.3.52-dev` in `platformio.ini`).
 
 Highlights: native 480×800 rendering, Zhuyin input, reader
 Simplified/Traditional display switch, bidirectional dictionary +
@@ -25,7 +25,7 @@ pio run -e metalio_eink4
 
 `patches/freeink-sdk-samos.patch` carries the SamOS modifications to
 the freeink-sdk submodule (SSD1677 LUT driver, audio, battery gauge,
-board config). Without it the firmware will not behave like v3.4.
+board config). Without it the firmware will not behave like v3.52.
 
 Runtime data (dictionaries, Zhuyin lexicon, pronunciation pack,
 vocabulary) lives on the SD card under `samos/` and is not in this
@@ -38,3 +38,8 @@ source TTF/OTF, test EPUBs, backup archives), build output (`.pio/`),
 and `.github/workflows/` (the publishing GitHub App cannot upload
 workflow files). Generated font/icon headers needed to build are
 included.
+
+Internet radio AAC decoding uses the vendored Helix AAC decoder
+under `src/sam/third_party/helix-aac/`, licensed under the
+RealNetworks Public Source License (RPSL), not MIT; see
+`licenses/samos/NOTICE-helix-aac.md`.

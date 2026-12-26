@@ -1,5 +1,8 @@
 #ifdef SAMOS_PRODUCT
 #include "SamAudio.h"
+#include "SamRadio.h"
+
+#include "SamBtAudio.h"
 
 #include <AudioManager.h>
 #include <HalClock.h>
@@ -19,7 +22,9 @@
 
 #include "CrossPointSettings.h"
 
-#define MINIMP3_ONLY_MP3
+// No MINIMP3_ONLY_MP3 (v3.40): HLS MPEG-TS audio PIDs typed 0x03/0x04
+// may carry MPEG Layer II, not only Layer III; the L1/L2 path shares
+// the same scratch and frame guards.
 #define MINIMP3_NO_SIMD
 // minimp3's per-frame scratch is ~16.6 KB; upstream keeps it on the
 // stack, which overflows the AudioManager playback task's 12 KB stack
@@ -199,6 +204,10 @@ struct Decoder {
   uint16_t wavBits = 16;
   bool wavFloat = false;  // IEEE float samples (format 3 / extensible)
   uint64_t wavDataLeft = 0;
+  uint64_t wavDataStart = 0;   // file offset of the data chunk body
+  uint64_t wavDataBytes = 0;   // total data chunk bytes
+  uint64_t mp3DataStart = 0;   // first frame offset (after ID3v2)
+  uint64_t mp3FileSize = 0;
 
   // MP3 state
   size_t mp3InLen = 0;
@@ -250,7 +259,8 @@ struct Decoder {
     } else {
       file.seek(0);
     }
-    (void)fileSize;
+    mp3DataStart = file.position();
+    mp3FileSize = fileSize;
     return true;
   }
 
@@ -308,6 +318,8 @@ struct Decoder {
         const uint64_t available = fileSize > bodyPos ? fileSize - bodyPos : 0;
         if (dataBytes == 0 || dataBytes > available) dataBytes = available;
         wavDataLeft = dataBytes;
+        wavDataStart = bodyPos;
+        wavDataBytes = dataBytes;
         haveData = true;
       } else {
         file.seek(bodyPos + size + (size & 1));
@@ -509,6 +521,40 @@ struct Decoder {
     outSamples.fetch_add(done / sizeof(int16_t), std::memory_order_release);
     return static_cast<int>(done);
   }
+
+  // Seek to targetMs. Caller guarantees playback is stopped (speaker
+  // task not reading). MP3: byte-fraction seek + decoder reset; the
+  // next decode syncs to the next frame (~26 ms granularity, CBR
+  // accurate, VBR approximate because duration/bitrate are estimated
+  // from the first frame). WAV: exact frame seek.
+  bool seekToMs(uint32_t targetMs) {
+    if (!open_ || !buf) return false;
+    if (mp3 && durationMs == 0) decodeMonoBlock();  // populate bitrate/duration
+    if (durationMs == 0) return false;
+    if (targetMs > durationMs) targetMs = durationMs;
+    HalStorage::StorageLock lock;
+    if (mp3) {
+      const uint64_t span = mp3FileSize > mp3DataStart ? mp3FileSize - mp3DataStart : 0;
+      const uint64_t bytePos = mp3DataStart + span * targetMs / durationMs;
+      if (!file.seek(static_cast<size_t>(bytePos))) return false;
+      mp3dec_init(&buf->dec);
+      mp3InLen = mp3InPos = 0;
+      mp3Eof = false;
+      mp3Frames = mp3FramePos = 0;
+    } else {
+      const uint32_t frameBytes = channels * (wavBits / 8);
+      if (frameBytes == 0 || inRate == 0) return false;
+      uint64_t byteOffset = static_cast<uint64_t>(targetMs) * inRate / 1000 * frameBytes;
+      if (byteOffset > wavDataBytes) byteOffset = wavDataBytes;
+      byteOffset -= byteOffset % frameBytes;
+      if (!file.seek(static_cast<size_t>(wavDataStart + byteOffset))) return false;
+      wavDataLeft = wavDataBytes - byteOffset;
+    }
+    outLen = outPos = 0;
+    resampler.init(inRate);
+    outSamples.store(static_cast<uint64_t>(targetMs) * kOutRate / 1000, std::memory_order_release);
+    return true;
+  }
 };
 
 // Alert-tone generator: short sine beeps with a raised-cosine-ish envelope
@@ -598,6 +644,7 @@ struct Engine {
   HalFile recordFile;
   std::string recordPath;
   std::atomic<bool> recordStop{false};
+  std::atomic<bool> recordPaused{false};  // v3.33 capture discards while paused
   std::atomic<bool> recordDone{true};
   std::atomic<bool> recordError{false};
   std::atomic<uint32_t> recordSamples{0};
@@ -614,6 +661,22 @@ struct Engine {
   std::atomic<size_t> ringTail{0};  // writer reads
   std::atomic<bool> captureDone{true};
   std::atomic<uint32_t> recordDropped{0};
+  // Recorder-only signal conditioning (capture task owns these; the
+  // writer reads the stats after captureDone). The mic path itself is
+  // shared with Xiaozhi and unchanged: same begin(16000), same left
+  // slot >> 12 as the vendor codec. Xiaozhi feeds Opus VOIP, which
+  // masks the module mic's noise floor; the recorder wrote raw PCM,
+  // so DC offset / low-frequency rumble and the stale first DMA ring
+  // landed in the WAV untouched. No gain change: nothing in the code
+  // shows the level is wrong, and gain would raise noise with voice.
+  int32_t recordHpPrevIn = 0;
+  int32_t recordHpPrevOut = 0;
+  bool recordHpPrimed = false;
+  uint32_t recordSettleLeft = 0;  // stale DMA samples to discard
+  uint32_t recordFadeLeft = 0;    // fade-in samples remaining
+  int64_t recordRawSum = 0;       // raw (pre-filter) stats of written
+  int64_t recordRawSumSq = 0;     // samples, logged at finalize so a
+  uint32_t recordRawCount = 0;    // noise report has DC/RMS evidence
 };
 
 Engine& engine() {
@@ -646,28 +709,70 @@ void recordCaptureTaskEntry(void*) {
       break;
     }
     if (got == 0) continue;
+    // Paused (v3.33): keep draining the mic so the I2S clock/DMA stay
+    // healthy, but discard samples -- the WAV continues seamlessly on
+    // resume and recordMs (written samples) stops advancing. The
+    // high-pass below still tracks paused samples so resume does not
+    // click on a stale filter state.
+    const bool paused = e.recordPaused.load(std::memory_order_acquire);
     int peak = 0;
-    for (int i = 0; i < got; ++i) {
-      const int v = block[i] < 0 ? -static_cast<int>(block[i]) : block[i];
-      if (v > peak) peak = v;
-    }
-    if (peak > e.recordPeak.load(std::memory_order_acquire) ||
-        millis() - e.recordPeakAt.load(std::memory_order_acquire) > 200) {
-      e.recordPeak.store(peak, std::memory_order_release);
-      e.recordPeakAt.store(millis(), std::memory_order_release);
-    }
     size_t head = e.ringHead.load(std::memory_order_relaxed);
     const size_t tail = e.ringTail.load(std::memory_order_acquire);
     for (int i = 0; i < got; ++i) {
+      const int32_t raw = block[i];
+      // One-pole DC-blocking high-pass, R = 31611/32768 ~= 0.965
+      // (fc ~= 90 Hz at 16 kHz): removes DC offset and handling /
+      // room rumble, leaves voice untouched. Primed with the first
+      // sample so a DC step at record start is not a thump.
+      int32_t filtered;
+      if (!e.recordHpPrimed) {
+        e.recordHpPrevIn = raw;
+        e.recordHpPrevOut = 0;
+        e.recordHpPrimed = true;
+        filtered = 0;
+      } else {
+        filtered = raw - e.recordHpPrevIn + ((31611 * e.recordHpPrevOut) >> 15);
+        e.recordHpPrevIn = raw;
+        if (filtered > 32767) filtered = 32767;
+        if (filtered < -32768) filtered = -32768;
+        e.recordHpPrevOut = filtered;
+      }
+      if (paused) continue;
+      // Discard the first DMA ring (4 desc x 256 frames = 1024
+      // samples, 64 ms): captured before the press / while the module
+      // clocks settled, the same stale RX Xiaozhi drains before
+      // listening. The recorder previously wrote it as the file head.
+      if (e.recordSettleLeft > 0) {
+        --e.recordSettleLeft;
+        continue;
+      }
       const size_t next = (head + 1) % Engine::kRingSamples;
       if (next == tail) {
-        e.recordDropped.fetch_add(static_cast<uint32_t>(got - i), std::memory_order_relaxed);
-        break;
+        e.recordDropped.fetch_add(1, std::memory_order_relaxed);
+        continue;
       }
-      e.recordRing[head] = block[i];
+      e.recordRawSum += raw;
+      e.recordRawSumSq += static_cast<int64_t>(raw) * raw;
+      ++e.recordRawCount;
+      // 10 ms fade-in so the file does not start on a click.
+      if (e.recordFadeLeft > 0) {
+        constexpr uint32_t kFadeSamples = 160;
+        filtered = filtered * static_cast<int32_t>(kFadeSamples - e.recordFadeLeft + 1) /
+                   static_cast<int32_t>(kFadeSamples);
+        --e.recordFadeLeft;
+      }
+      const int v = filtered < 0 ? -static_cast<int>(filtered) : static_cast<int>(filtered);
+      if (v > peak) peak = v;
+      e.recordRing[head] = static_cast<int16_t>(filtered);
       head = next;
     }
     e.ringHead.store(head, std::memory_order_release);
+    if (!paused &&
+        (peak > e.recordPeak.load(std::memory_order_acquire) ||
+         millis() - e.recordPeakAt.load(std::memory_order_acquire) > 200)) {
+      e.recordPeak.store(peak, std::memory_order_release);
+      e.recordPeakAt.store(millis(), std::memory_order_release);
+    }
   }
   e.mic.end();
   e.captureDone.store(true, std::memory_order_release);
@@ -723,6 +828,18 @@ void recordWriterTaskEntry(void*) {
   }
   if (e.recordDropped.load(std::memory_order_relaxed) > 0) {
     LOG_ERR("AUDIO", "Recording dropped %lu samples", static_cast<unsigned long>(e.recordDropped.load()));
+  }
+  if (e.recordRawCount > 0) {
+    // Evidence for any remaining background-noise report: a large DC
+    // mean points at module bias (now high-passed out of the file), a
+    // high RMS in a quiet room is the mic noise floor itself, which
+    // no recorder-side filter can remove without a noise gate tuned
+    // to a measured floor.
+    const int dcMean = static_cast<int>(e.recordRawSum / e.recordRawCount);
+    const int rms = static_cast<int>(
+        std::sqrt(static_cast<double>(e.recordRawSumSq) / e.recordRawCount));
+    LOG_INF("AUDIO", "Recording stats: %u samples, raw DC mean %d, raw RMS %d",
+            static_cast<unsigned>(e.recordRawCount), dcMean, rms);
   }
   e.recordDone.store(true, std::memory_order_release);
   vTaskDelete(nullptr);
@@ -869,9 +986,24 @@ std::string sanitizeName(const std::string& raw) {
   return out;
 }
 
+void* radioMp3Scratch = nullptr;
+TaskHandle_t radioMp3Task = nullptr;
+
 }  // namespace
 
-void* mp3ScratchBuffer() { return engine().decoder.scratchBuffer(); }
+void registerRadioMp3Scratch(void* scratch, void* taskHandle) {
+  radioMp3Scratch = scratch;
+  radioMp3Task = static_cast<TaskHandle_t>(taskHandle);
+}
+
+void* mp3ScratchBuffer() {
+  // Radio worker gets its own scratch (see SamAudio.h); every other
+  // task (the playback task) uses the local decoder's.
+  if (radioMp3Scratch && radioMp3Task && xTaskGetCurrentTaskHandle() == radioMp3Task) {
+    return radioMp3Scratch;
+  }
+  return engine().decoder.scratchBuffer();
+}
 
 SamAudio& SamAudio::instance() {
   static SamAudio audio;
@@ -1049,12 +1181,58 @@ bool SamAudio::playRecording(int index) {
   return playPath(recordings_[index].path, PlayKind::Recording, index);
 }
 
+
+// v3.29: the I2S bus is a slave to module clocks, and its channels
+// were created under whatever mode the module was in at first
+// acquire (mode 1 speaker clocks, or a previous headphone session).
+// After CONNECT SUCCESS the module switches to A2DP (BTSCO=0/PP=1)
+// and its clock source changes; reusing the old bus then prime-
+// writes into a channel whose DMA never drains -- playback ends
+// instantly, decoder never reads, duration stays 0:00 (device
+// video v3.28; speaker playback after manual disconnect worked
+// because mode-1 restore + acquire rebuilt the route). Rebuild
+// the bus once per connect generation, under headphone mode:
+// powerDown releases the speaker claim (ownsMode keeps UART2 up
+// and no MODE=1 is sent), playPcm/resume reacquires skipping
+// MODE=1. Unconnected speaker playback never takes this path.
+void SamAudio::rebuildBusForHeadphoneRoute(bool forceSameGeneration) {
+  if (!SamBtAudio::connected()) return;
+  const uint32_t gen = SamBtAudio::connectGeneration();
+  if (gen == busConnectGeneration_ && !forceSameGeneration) return;
+  busConnectGeneration_ = gen;
+  LOG_INF("AUDIO", "rebuilding I2S bus under headphone route (generation %u)",
+          static_cast<unsigned>(gen));
+  engine().speaker.powerDown();
+}
+
 bool SamAudio::playPath(const std::string& path, PlayKind kind, int index, uint8_t minVolume) {
+  SamRadio::instance().stop();  // a file play always ends any radio stream
   if (path.empty() || isRecording()) {
     lastError_ = path.empty() ? "empty path" : "recording";
     LOG_ERR("AUDIO", "playPath refused: %s", lastError_.c_str());
     return false;
   }
+  // Route guard (v3.19/v3.20): after a headphone disconnect the
+  // module may still hold headphone mode with the speaker PA off;
+  // playing then ends instantly and skips track after track.
+  // Restore the speaker route first (no-op while a headphone is
+  // actually connected and the route is not suspect). force when
+  // the last playback instant-ended on the headphone route: state
+  // may still claim Connected (stale) or a previous restore may
+  // never have echoed, and v3.19 trusted both forever.
+  const bool forceRoute = routeSuspect_ || routeLostPaused_;
+  // Fake-link candidate (v3.36): abnormal end, still Connected, user
+  // pressed play. Rebuild the bus under the same generation once;
+  // update() declares the link fake only if this attempt also ends
+  // abnormally. A first attempt never restores over Connected.
+  const bool suspectCandidate =
+      forceRoute && kind == PlayKind::Music && SamBtAudio::connected();
+  if (!SamBtAudio::ensureSpeakerRoute(forceRoute)) {
+    lastError_ = "route:" + path;
+    LOG_ERR("AUDIO", "playPath refused: speaker route not restored");
+    return false;
+  }
+  rebuildBusForHeadphoneRoute(suspectCandidate);
   Engine& e = engine();
   e.speaker.stop();
   if (e.speaker.isPlaying()) {
@@ -1095,18 +1273,117 @@ bool SamAudio::playPath(const std::string& path, PlayKind kind, int index, uint8
   currentIndex_ = index;
   kind_ = kind;
   state_.store(PlayState::Playing, std::memory_order_release);
+  playStartedMs_ = millis();
+  playbackOkNoted_ = false;
   lastError_.clear();
+  if (forceRoute) {
+    routeSuspect_ = false;
+    routeLostPaused_ = false;
+    consecutiveInstantEnds_ = 0;  // user route recovery gets a fresh budget
+  }
+  suspectRecoveryPending_ = suspectCandidate;
+  suspectRecoveryGeneration_ = SamBtAudio::connectGeneration();
   return true;
 }
 
-void SamAudio::pause() {
+bool SamAudio::playRadio(const std::string& name, const std::string& url, int index) {
+  if (url.empty() || isRecording()) {
+    lastError_ = url.empty() ? "empty url" : "recording";
+    return false;
+  }
+  // Same route guard / bus rebuild as music: radio must follow the
+  // headphone when connected and the speaker when not.
+  const bool forceRoute = routeSuspect_ || routeLostPaused_;
+  const bool suspectCandidate = forceRoute && SamBtAudio::connected();
+  if (!SamBtAudio::ensureSpeakerRoute(forceRoute)) {
+    lastError_ = "route:radio";
+    return false;
+  }
+  rebuildBusForHeadphoneRoute(suspectCandidate);
+  Engine& e = engine();
+  e.speaker.stop();
+  if (e.speaker.isPlaying()) {
+    lastError_ = "audio busy";
+    return false;
+  }
+  e.toneActive = false;
+  e.toneWasPlaying = e.toneWasPaused = false;
+  e.decoder.close();
+  if (!SamRadio::instance().start(name, url)) {
+    lastError_ = "radio:" + name;
+    state_.store(PlayState::Paused, std::memory_order_release);
+    kind_ = PlayKind::Radio;
+    radioName_ = name;
+    radioUrl_ = url;
+    currentIndex_ = index;
+    return false;
+  }
+  e.speaker.setVolume(volume());
+  AudioManager::PcmSource source;
+  source.read = [](uint8_t* dst, size_t len) { return SamRadio::instance().readPcm(dst, len); };
+  source.seek = nullptr;
+  if (!e.speaker.playPcm(source, kOutRate, 1)) {
+    SamRadio::instance().stop();
+    e.speaker.powerDown();
+    lastError_ = "start:radio";
+    state_.store(PlayState::Paused, std::memory_order_release);
+    kind_ = PlayKind::Radio;
+    radioName_ = name;
+    radioUrl_ = url;
+    currentIndex_ = index;
+    return false;
+  }
+  radioName_ = name;
+  radioUrl_ = url;
+  currentPath_.clear();
+  currentIndex_ = index;
+  kind_ = PlayKind::Radio;
+  state_.store(PlayState::Playing, std::memory_order_release);
+  playStartedMs_ = millis();
+  playbackOkNoted_ = false;
+  lastError_.clear();
+  routeSuspect_ = false;
+  routeLostPaused_ = false;
+  consecutiveInstantEnds_ = 0;
+  suspectRecoveryPending_ = suspectCandidate;
+  suspectRecoveryGeneration_ = SamBtAudio::connectGeneration();
+  return true;
+}
+
+const char* SamAudio::pauseReasonText() const {
+  switch (lastPauseReason_) {
+    case PauseReason::User: return "使用者";
+    case PauseReason::Avrcp: return "耳機按鍵";
+    case PauseReason::I2sTimeout: return "I2S逾時";
+    case PauseReason::PrimeTimeout: return "prime逾時";
+    case PauseReason::Disconnect: return "斷線";
+    case PauseReason::Other: return "播放錯誤";
+    case PauseReason::None: return "";
+  }
+  return "";
+}
+
+void SamAudio::pause(PauseReason reason) {
   if (state() != PlayState::Playing || kind_ == PlayKind::Tone) return;
+  lastPauseReason_ = reason;
+  suspectRecoveryPending_ = false;  // explicit pause ends the recovery episode
+  if (kind_ == PlayKind::Radio) SamRadio::instance().stop();  // live: pause = disconnect
   engine().speaker.stop();
   state_.store(PlayState::Paused, std::memory_order_release);
 }
 
 bool SamAudio::resume() {
   if (state() != PlayState::Paused || isRecording()) return false;
+  if (kind_ == PlayKind::Radio) return playRadio(radioName_, radioUrl_, currentIndex_);
+  const bool forceRoute = routeSuspect_ || routeLostPaused_;
+  const bool suspectCandidate =
+      forceRoute && kind_ == PlayKind::Music && SamBtAudio::connected();
+  if (!SamBtAudio::ensureSpeakerRoute(forceRoute)) {
+    lastError_ = "route:" + currentPath_;
+    LOG_ERR("AUDIO", "Resume refused: speaker route not restored");
+    return false;
+  }
+  rebuildBusForHeadphoneRoute(suspectCandidate);
   Engine& e = engine();
   e.speaker.setVolume(volume());
   AudioManager::PcmSource source;
@@ -1119,14 +1396,25 @@ bool SamAudio::resume() {
     return false;
   }
   state_.store(PlayState::Playing, std::memory_order_release);
+  playStartedMs_ = millis();
+  playbackOkNoted_ = false;
+  routeSuspect_ = false;
+  routeLostPaused_ = false;
+  consecutiveInstantEnds_ = 0;  // explicit resume: fresh instant-end budget
+  suspectRecoveryPending_ = suspectCandidate;
+  suspectRecoveryGeneration_ = SamBtAudio::connectGeneration();
   return true;
 }
 
-void SamAudio::togglePlayPause() {
+void SamAudio::togglePlayPause(PauseReason origin) {
   if (state() == PlayState::Playing) {
-    pause();
+    routeSuspect_ = false;  // user pause: no auto-resume, no forced route
+    routeLostPaused_ = false;
+    pause(origin);
   } else if (state() == PlayState::Paused) {
     resume();
+  } else if (kind_ == PlayKind::Radio && !radioUrl_.empty()) {
+    playRadio(radioName_, radioUrl_, currentIndex_);
   } else if (kind_ == PlayKind::Music && currentIndex_ >= 0) {
     playTrack(currentIndex_);
   } else if (!tracks_.empty()) {
@@ -1135,6 +1423,10 @@ void SamAudio::togglePlayPause() {
 }
 
 void SamAudio::stopPlayback() {
+  SamRadio::instance().stop();
+  routeSuspect_ = false;
+  routeLostPaused_ = false;
+  suspectRecoveryPending_ = false;
   Engine& e = engine();
   e.speaker.stop();
   e.toneActive = false;
@@ -1145,7 +1437,87 @@ void SamAudio::stopPlayback() {
   kind_ = PlayKind::None;
 }
 
+bool SamAudio::seekToFraction(int fractionX10000) {
+  if (kind_ != PlayKind::Music || currentIndex_ < 0 || isRecording()) return false;
+  if (state() != PlayState::Playing && state() != PlayState::Paused) return false;
+  if (fractionX10000 < 0) fractionX10000 = 0;
+  if (fractionX10000 > 10000) fractionX10000 = 10000;
+  Engine& e = engine();
+  const bool wasPlaying = state() == PlayState::Playing;
+  if (wasPlaying) {
+    e.speaker.stop();
+    if (e.speaker.isPlaying()) {
+      lastError_ = "audio busy";
+      return false;
+    }
+  }
+  // Duration may be unknown for a cued MP3; seekToMs decodes one block
+  // to learn it, so compute the target from the decoder afterwards by
+  // seeking in two steps when needed.
+  if (e.decoder.durationMs == 0 && !e.decoder.seekToMs(0)) return false;
+  const uint32_t targetMs =
+      static_cast<uint32_t>(static_cast<uint64_t>(e.decoder.durationMs) * fractionX10000 / 10000);
+  if (!e.decoder.seekToMs(targetMs)) return false;
+  if (!wasPlaying) return true;  // stays paused at the new position
+  e.speaker.setVolume(volume());
+  AudioManager::PcmSource source;
+  source.read = [](uint8_t* dst, size_t len) { return engine().decoder.readPcm(dst, len); };
+  source.seek = nullptr;
+  if (!e.speaker.playPcm(source, kOutRate, 1)) {
+    lastError_ = "start:" + currentPath_;
+    state_.store(PlayState::Paused, std::memory_order_release);
+    LOG_ERR("AUDIO", "Seek resume failed for %s", currentPath_.c_str());
+    return false;
+  }
+  state_.store(PlayState::Playing, std::memory_order_release);
+  return true;
+}
+
+bool SamAudio::cueTrack(int index) {
+  routeSuspect_ = false;  // user cued another track; play press is a fresh choice
+  routeLostPaused_ = false;
+  suspectRecoveryPending_ = false;
+  scanMusic();
+  if (index < 0 || index >= static_cast<int>(tracks_.size()) || isRecording()) return false;
+  Engine& e = engine();
+  e.speaker.stop();
+  if (e.speaker.isPlaying()) {
+    lastError_ = "audio busy";
+    return false;
+  }
+  e.toneActive = false;
+  e.toneWasPlaying = e.toneWasPaused = false;
+  const std::string& path = tracks_[index].path;
+  if (!e.decoder.open(path, hasExtension(path, ".mp3"))) {
+    lastError_ = "open:" + path;
+    state_.store(PlayState::Idle, std::memory_order_release);
+    kind_ = PlayKind::None;
+    LOG_ERR("AUDIO", "Cannot cue %s", path.c_str());
+    return false;
+  }
+  currentPath_ = path;
+  currentIndex_ = index;
+  kind_ = PlayKind::Music;
+  state_.store(PlayState::Paused, std::memory_order_release);
+  lastError_.clear();
+  return true;
+}
+
 bool SamAudio::nextTrack(bool userInitiated) {
+  if (kind_ == PlayKind::Radio) {
+    auto& radio = SamRadio::instance();
+    radio.loadStations();
+    const int n = static_cast<int>(radio.stations().size());
+    if (n == 0) return false;
+    const int next = (currentIndex_ + 1) % n;
+    if (userInitiated && state() != PlayState::Playing) {
+      currentIndex_ = next;
+      radioName_ = radio.stations()[next].name;
+      radioUrl_ = radio.stations()[next].url;
+      return true;
+    }
+    return playRadio(radio.stations()[next].name, radio.stations()[next].url, next);
+  }
   if (tracks_.empty()) return false;
   const LoopMode mode = loopMode();
   int next = currentIndex_;
@@ -1162,30 +1534,50 @@ bool SamAudio::nextTrack(bool userInitiated) {
       next = 0;
     }
   }
+  if (userInitiated && state() != PlayState::Playing) return cueTrack(next);
   return playTrack(next);
 }
 
 bool SamAudio::previousTrack() {
+  if (kind_ == PlayKind::Radio) {
+    auto& radio = SamRadio::instance();
+    radio.loadStations();
+    const int n = static_cast<int>(radio.stations().size());
+    if (n == 0) return false;
+    const int prev = (currentIndex_ - 1 + n) % n;
+    if (state() != PlayState::Playing) {
+      currentIndex_ = prev;
+      radioName_ = radio.stations()[prev].name;
+      radioUrl_ = radio.stations()[prev].url;
+      return true;
+    }
+    return playRadio(radio.stations()[prev].name, radio.stations()[prev].url, prev);
+  }
   if (tracks_.empty()) return false;
+  const bool wasPlaying = state() == PlayState::Playing;
   // Restart the current track when well into it, like most players.
-  if (positionMs() > 3000 && currentIndex_ >= 0) return playTrack(currentIndex_);
+  if (positionMs() > 3000 && currentIndex_ >= 0) {
+    return wasPlaying ? playTrack(currentIndex_) : cueTrack(currentIndex_);
+  }
   int prev = currentIndex_ - 1;
   if (prev < 0) prev = static_cast<int>(tracks_.size()) - 1;
-  return playTrack(prev);
+  return wasPlaying ? playTrack(prev) : cueTrack(prev);
 }
 
 std::string SamAudio::currentName() const {
   if (kind_ == PlayKind::Tone) return "";
+  if (kind_ == PlayKind::Radio) return radioName_;
   return baseNameNoExt(currentPath_);
 }
 
 uint32_t SamAudio::positionMs() const {
   if (kind_ == PlayKind::Tone || kind_ == PlayKind::None) return 0;
+  if (kind_ == PlayKind::Radio) return SamRadio::instance().playedMs();
   return static_cast<uint32_t>(engine().decoder.outSamples.load(std::memory_order_acquire) * 1000 / kOutRate);
 }
 
 uint32_t SamAudio::durationMs() const {
-  if (kind_ == PlayKind::Tone || kind_ == PlayKind::None) return 0;
+  if (kind_ == PlayKind::Tone || kind_ == PlayKind::None || kind_ == PlayKind::Radio) return 0;
   return engine().decoder.durationMs;
 }
 
@@ -1279,9 +1671,19 @@ bool SamAudio::startRecording() {
   e.recordPath = path;
   recordName_ = baseNameNoExt(path);
   e.recordStop.store(false, std::memory_order_release);
+  e.recordPaused.store(false, std::memory_order_release);
+  recordingPaused_.store(false, std::memory_order_release);
   e.recordError.store(false, std::memory_order_release);
   e.recordSamples.store(0, std::memory_order_release);
   e.recordPeak.store(0, std::memory_order_release);
+  e.recordHpPrevIn = 0;
+  e.recordHpPrevOut = 0;
+  e.recordHpPrimed = false;
+  e.recordSettleLeft = 1024;  // one DMA ring (4 x 256 frames)
+  e.recordFadeLeft = 160;     // 10 ms at 16 kHz
+  e.recordRawSum = 0;
+  e.recordRawSumSq = 0;
+  e.recordRawCount = 0;
   if (!e.mic.begin(kOutRate)) {
     HalStorage::StorageLock lock;
     e.recordFile.close();
@@ -1344,6 +1746,13 @@ bool SamAudio::startRecording() {
   return true;
 }
 
+void SamAudio::toggleRecordingPause() {
+  if (!isRecording()) return;
+  const bool paused = !recordingPaused_.load(std::memory_order_acquire);
+  recordingPaused_.store(paused, std::memory_order_release);
+  engine().recordPaused.store(paused, std::memory_order_release);
+}
+
 bool SamAudio::stopRecording(std::string& savedPath) {
   if (!isRecording()) return false;
   Engine& e = engine();
@@ -1358,6 +1767,8 @@ bool SamAudio::stopRecording(std::string& savedPath) {
     return false;
   }
   recording_.store(false, std::memory_order_release);
+  recordingPaused_.store(false, std::memory_order_release);
+  e.recordPaused.store(false, std::memory_order_release);
   savedPath = e.recordPath;
   recordingsScanned_ = false;
   if (e.recordError.load(std::memory_order_acquire)) {
@@ -1428,7 +1839,23 @@ void SamAudio::update() {
     e.volumeSaveAt = 0;
     SETTINGS.saveToFile();
   }
-  if (state() != PlayState::Playing || e.speaker.isPlaying()) return;
+  if (state() == PlayState::Playing && e.speaker.isPlaying()) {
+    // A track that actually plays for a while clears the instant-end
+    // failure budget (v3.19) and the BT force-restore escalation.
+    if (millis() - playStartedMs_ > 5000 && !playbackOkNoted_) {
+      playbackOkNoted_ = true;
+      consecutiveInstantEnds_ = 0;
+      suspectRecoveryPending_ = false;  // rebuilt bus proved healthy
+      SamBtAudio::notePlaybackOk();
+    }
+    return;
+  }
+  // v3.35: no auto-resume after a route-loss pause / reconnect.
+  // Playback stays paused until the user presses play manually;
+  // resume()/playPath() then force the speaker route (not
+  // connected) or rebuild the bus for the new connect generation
+  // (connected).
+  if (state() != PlayState::Playing) return;
   // Playback task finished on its own (EOF or source error).
   if (e.toneActive) {
     e.toneActive = false;
@@ -1447,7 +1874,169 @@ void SamAudio::update() {
     e.speaker.powerDown();
     return;
   }
+  if (kind_ == PlayKind::Radio) {
+    // Stream error or I2S clock loss ended the speaker task. Keep
+    // the station cued and paused; never auto-advance stations.
+    SamRadio::instance().stop();
+    const AudioManager::EndReason endReason = e.speaker.lastEndReason();
+    lastPauseReason_ = endReason == AudioManager::EndReason::WriteTimeout
+                           ? PauseReason::I2sTimeout
+                           : endReason == AudioManager::EndReason::PrimeTimeout
+                                 ? PauseReason::PrimeTimeout
+                                 : PauseReason::Other;
+    // v3.39: a clock end (prime/write timeout, source error) marks
+    // the route suspect unconditionally, like music. v3.38 only did
+    // this while a headphone was Connected, so an unconnected
+    // speaker prime timeout (module not supplying mode-1 clocks,
+    // e.g. left in a stale state after the first radio crash)
+    // left both flags clear: every later play press trusted the
+    // stale route, prime failed again in under a second, and no
+    // press ever forced the mode-1 restore (device report
+    // 2026-12-23, all stations). Now the next manual press runs
+    // ensureSpeakerRoute(force) and re-sends AT+RX=2/AT+MODE=1.
+    const bool clockEnd = endReason == AudioManager::EndReason::PrimeTimeout ||
+                          endReason == AudioManager::EndReason::WriteTimeout ||
+                          endReason == AudioManager::EndReason::SourceError;
+    if (clockEnd) {
+      routeSuspect_ = true;
+      routeLostPaused_ = true;
+      routeLostGeneration_ = SamBtAudio::connectGeneration();
+    }
+    // Prime failure additionally tears the bus down: the channel
+    // was created under whatever clock state the module was in,
+    // and a ready/begun bus makes acquireAudio skip its own
+    // AT+RX=2/AT+MODE=1 on the next attempt. powerDown releases
+    // the speaker claim (headphone mode keeps UART2/mode 2 via
+    // ownsMode, so a connected link is not disturbed); the next
+    // manual press rebuilds the bus after the forced mode-1
+    // restore above. Bounded: one rebuild per manual press, no
+    // auto-retry, station stays cued and paused.
+    if (endReason == AudioManager::EndReason::PrimeTimeout) {
+      e.speaker.powerDown();
+    }
+    state_.store(PlayState::Paused, std::memory_order_release);
+    lastError_ = "radio-end:" + radioName_;
+    LOG_ERR("AUDIO", "radio playback ended (%u); station kept paused",
+            static_cast<unsigned>(endReason));
+    return;
+  }
   if (kind_ == PlayKind::Music) {
+    // Instant end = playback failure, not EOF (v3.19 device report:
+    // headphone dropped, module stayed in headphone mode with the
+    // speaker PA off, every track "finished" immediately and update()
+    // skipped to the next forever). Allow a bounded number of skips
+    // (a genuinely corrupt file), then pause on the current track
+    // instead of cycling the playlist; SamBtAudio restores speaker
+    // mode on disconnect, so pressing play then continues on speaker.
+    const uint32_t elapsedMs = millis() - playStartedMs_;
+    const uint32_t posMs = positionMs();
+    const uint32_t durMs = durationMs();
+    const bool instantEnd = elapsedMs < 2000 && (durMs == 0 || posMs + 2000 < durMs);
+    // Premature end (v3.25): the task stopped well before the
+    // track's end, whatever the elapsed time. After a headphone
+    // drop the speaker route takes seconds to come back, so each
+    // track played a few seconds, stopped, and was treated as
+    // EOF -- skipping track after track until the route settled.
+    // A real EOF ends near the duration; anything else pauses on
+    // the current track and never auto-advances.
+    const bool prematureEnd = durMs > 0 && posMs + 5000 < durMs;
+    // v3.26: an instant/premature end NEVER auto-skips, connected
+    // or not. On device, unconnected speaker playback instant-ended
+    // track after track (duration 0:00, continuous skipping); a
+    // corrupt file pauses here too and the user taps next manually.
+    // v3.36: an explicit prime/write timeout is abnormal even when
+    // duration is still unknown (prime fails before the decoder
+    // reads, so durMs==0 and elapsed is the 3 s prime wait -- the
+    // instant/premature tests alone would call that EOF and skip).
+    const AudioManager::EndReason endReason = e.speaker.lastEndReason();
+    const bool clockEnd = endReason == AudioManager::EndReason::PrimeTimeout ||
+                          endReason == AudioManager::EndReason::WriteTimeout ||
+                          endReason == AudioManager::EndReason::SourceError;
+    if (instantEnd || prematureEnd || clockEnd) {
+      // Pause reason for the music page (v3.36): a DISCONNECT line
+      // during this play start outranks the clock timeout it caused.
+      const uint32_t disconnectMs = SamBtAudio::lastDisconnectMs();
+      PauseReason reason = PauseReason::Other;
+      if (disconnectMs != 0 && static_cast<int32_t>(disconnectMs - playStartedMs_) >= 0) {
+        reason = PauseReason::Disconnect;
+      } else if (endReason == AudioManager::EndReason::PrimeTimeout) {
+        reason = PauseReason::PrimeTimeout;
+      } else if (endReason == AudioManager::EndReason::WriteTimeout) {
+        reason = PauseReason::I2sTimeout;
+      }
+      // Fake link proven (v3.36): this was the manual-press retry
+      // after an abnormal end, bus rebuilt under the same generation,
+      // and it ended abnormally again while still claiming
+      // Connected with no DISCONNECT line. Declare it fake, restore
+      // speaker mode over Connected, and resume on speaker -- the
+      // manual press that started this episode is the user action;
+      // no headphone auto-reconnect is involved.
+      // v3.39: prime failure tears the bus down, same as radio.
+      // Music already marked routeSuspect unconditionally, but the
+      // ready/begun bus survived: acquireAudio then skipped its
+      // own AT+RX=2/AT+MODE=1, and the channel created under the
+      // stale clock state prime-timed-out again on the next press
+      // (device report 2026-12-23: songs prime-timeout too after
+      // the radio failure). powerDown releases the speaker claim
+      // (ownsMode keeps a live headphone link's UART2/mode 2), so
+      // the next manual press -- or the fake-link speaker resume
+      // immediately below, whose bus was built under headphone
+      // clocks -- rebuilds the channel after the forced mode-1
+      // restore and acquire re-sends the mode-1 sequence itself.
+      if (endReason == AudioManager::EndReason::PrimeTimeout) {
+        e.speaker.powerDown();
+      }
+      const bool fakeProven = suspectRecoveryPending_ && SamBtAudio::connected() &&
+                              SamBtAudio::connectGeneration() == suspectRecoveryGeneration_;
+      suspectRecoveryPending_ = false;
+      if (fakeProven) {
+        lastPauseReason_ = PauseReason::Disconnect;
+        state_.store(PlayState::Paused, std::memory_order_release);
+        LOG_ERR("AUDIO", "fake Connected proven (end %u); restoring speaker route",
+                static_cast<unsigned>(endReason));
+        if (SamBtAudio::ensureSpeakerRoute(true, true)) {
+          routeSuspect_ = false;
+          routeLostPaused_ = false;
+          if (resume()) return;  // speaker playback, same manual episode
+        }
+        routeLostPaused_ = true;
+        routeSuspect_ = true;
+        routeLostGeneration_ = SamBtAudio::connectGeneration();
+        lastError_ = "route-lost:" + currentPath_;
+        return;
+      }
+      lastPauseReason_ = reason;
+      // Route loss, not a bad file: the module stopped supplying
+      // I2S clocks (headphone dropped / reconnecting / stale
+      // Connected). Pause on the current track -- do NOT skip, and
+      // do NOT let nextTrack->playPath->ensureSpeakerRoute cancel
+      // the auto-recovery episode, which is how v3.19 sabotaged its
+      // own reconnect and then wedged paused. v3.35: no
+      // auto-resume; the user's play press forces speaker restore
+      // via routeSuspect_ (or rebuilds the bus if reconnected).
+      routeLostPaused_ = true;
+      routeSuspect_ = true;
+      routeLostGeneration_ = SamBtAudio::connectGeneration();
+        state_.store(PlayState::Paused, std::memory_order_release);
+      lastError_ = "route-lost:" + currentPath_;
+      LOG_ERR("AUDIO", "track instant-ended on headphone route (%u ms, pos %u/%u); paused for reconnect/speaker",
+              static_cast<unsigned>(elapsedMs), static_cast<unsigned>(posMs),
+              static_cast<unsigned>(durMs));
+      return;
+    }
+    if (instantEnd) {
+      consecutiveInstantEnds_++;
+      LOG_ERR("AUDIO", "track ended instantly (%u ms, pos %u/%u) failure %d/3: %s",
+              static_cast<unsigned>(elapsedMs), static_cast<unsigned>(posMs),
+              static_cast<unsigned>(durMs), consecutiveInstantEnds_, currentPath_.c_str());
+      if (consecutiveInstantEnds_ >= 3) {
+        state_.store(PlayState::Paused, std::memory_order_release);
+        lastError_ = "instant-end:" + currentPath_;
+        LOG_ERR("AUDIO", "stopping auto-advance after 3 instant ends; paused on current track");
+        return;
+      }
+    }
+    suspectRecoveryPending_ = false;
     state_.store(PlayState::Idle, std::memory_order_release);
     if (nextTrack(false)) return;
     kind_ = PlayKind::None;
@@ -1467,6 +2056,7 @@ void SamAudio::shutdownForSleep() {
     stopRecording(saved);
   }
   stopPlayback();
+  engine().speaker.powerDown();  // sleep: release even if headphone connected
   // Only release the mic once the capture task is done with it; if the
   // stop above timed out, mic.end() would race the capture task's read.
   if (!isRecording()) engine().mic.end();

@@ -37,6 +37,7 @@
 #include "KOReaderCredentialStore.h"
 #endif
 #include "MappedInputManager.h"
+#include "NetworkStartup.h"
 #include "OpdsServerStore.h"
 #include "ReadingStatsStore.h"
 #include "RecentBooksStore.h"
@@ -66,6 +67,7 @@
 #endif
 #ifdef SAMOS_PRODUCT
 #include "sam/SamAudio.h"
+#include "sam/SamBtAudio.h"
 #include "sam/SamUiFont.h"
 #endif
 
@@ -163,16 +165,19 @@ static bool wakePowerReleasePending = false;
 // SamOS CJK subsets: Simplified common + GB2312 L1 + Big5 L1 common + ZH_TW
 // UI chars + Bopomofo, Noto Sans TC shapes with SC fallback for
 // Simplified-only codepoints (lib/EpdFont/scripts/samos_chars.txt).
-#include <builtinFonts/lxgwwenkai_tc_10_samosui.h>
-#include <builtinFonts/lxgwwenkai_tc_12_samosui.h>
-#include <builtinFonts/lxgwwenkai_tc_8_samosui.h>
+#include <builtinFonts/iansui_10_samosui.h>
+#include <builtinFonts/iansui_12_samosui.h>
+#include <builtinFonts/iansui_8_samosui.h>
 #include <builtinFonts/notosans_cjk_10_samos.h>
 #include <builtinFonts/notosans_cjk_12_samos.h>
 #include <builtinFonts/notosans_cjk_16_samos.h>
 #include <builtinFonts/notosans_cjk_8_samos.h>
-#include <builtinFonts/notoserif_cjk_10_samosui.h>
-#include <builtinFonts/notoserif_cjk_12_samosui.h>
-#include <builtinFonts/notoserif_cjk_8_samosui.h>
+#include <builtinFonts/huninn_10_samosui.h>
+#include <builtinFonts/huninn_12_samosui.h>
+#include <builtinFonts/huninn_14_samosui.h>
+#include <builtinFonts/huninn_8_samosui.h>
+#include <builtinFonts/iansui_14_samosui.h>
+#include <builtinFonts/notosans_cjk_14_samosui.h>
 #include <ZhConvert.h>
 static const EpdFontData& cjk12Data = notosans_cjk_12_samos;
 #elif defined(SAMOS_LEGACY_PRODUCT) && defined(CROSSMUX_UI_PROFILE_HIGH_DPI)
@@ -229,20 +234,28 @@ EpdFontFamily cjk8FontFamily(&cjk8Font);
 EpdFontFamily cjk10FontFamily(&cjk10Font);
 // Alternate system UI faces (Settings -> Display -> 系統字型): UI subsets,
 // default face above is their missing-glyph backup (sam::applyUiFont).
-EpdFont samSerif8Font(&notoserif_cjk_8_samosui);
-EpdFont samSerif10Font(&notoserif_cjk_10_samosui);
-EpdFont samSerif12Font(&notoserif_cjk_12_samosui);
-EpdFontFamily samSerif8FontFamily(&samSerif8Font);
-EpdFontFamily samSerif10FontFamily(&samSerif10Font);
-EpdFontFamily samSerif12FontFamily(&samSerif12Font);
-EpdFont samWenkai8Font(&lxgwwenkai_tc_8_samosui);
-EpdFont samWenkai10Font(&lxgwwenkai_tc_10_samosui);
-EpdFont samWenkai12Font(&lxgwwenkai_tc_12_samosui);
+EpdFont samHuninn8Font(&huninn_8_samosui);
+EpdFont samHuninn10Font(&huninn_10_samosui);
+EpdFont samHuninn12Font(&huninn_12_samosui);
+EpdFontFamily samHuninn8FontFamily(&samHuninn8Font);
+EpdFontFamily samHuninn10FontFamily(&samHuninn10Font);
+EpdFontFamily samHuninn12FontFamily(&samHuninn12Font);
+EpdFont samIansui8Font(&iansui_8_samosui);
+EpdFont samIansui10Font(&iansui_10_samosui);
+EpdFont samIansui12Font(&iansui_12_samosui);
 EpdFont samXzFont(&notosans_cjk_16_samos);
 EpdFontFamily samXzFontFamily(&samXzFont);
-EpdFontFamily samWenkai8FontFamily(&samWenkai8Font);
-EpdFontFamily samWenkai10FontFamily(&samWenkai10Font);
-EpdFontFamily samWenkai12FontFamily(&samWenkai12Font);
+EpdFontFamily samIansui8FontFamily(&samIansui8Font);
+EpdFontFamily samIansui10FontFamily(&samIansui10Font);
+EpdFontFamily samIansui12FontFamily(&samIansui12Font);
+// 14pt menu-charset faces (v3.51): reader menu / text-settings list,
+// bound through sam::SAM_MENU_FONT_ID by applyUiFont().
+EpdFont samHuninn14Font(&huninn_14_samosui);
+EpdFont samIansui14Font(&iansui_14_samosui);
+EpdFont samNoto14Font(&notosans_cjk_14_samosui);
+EpdFontFamily samHuninn14FontFamily(&samHuninn14Font);
+EpdFontFamily samIansui14FontFamily(&samIansui14Font);
+EpdFontFamily samNoto14FontFamily(&samNoto14Font);
 #else
 EpdFont cjk8Font(&notosans_cjk_8);
 EpdFont cjk10Font(&notosans_cjk_10);
@@ -278,6 +291,16 @@ enum class SilentRebootTarget : uint32_t {
 };
 RTC_NOINIT_ATTR uint32_t silentRebootPayload;
 constexpr uint32_t SILENT_REBOOT_LIGHT_ON = 1U << 0;
+// v3.19: a silent reboot that interrupts a live WiFi session (reader
+// sync return, transfer exit, ...) re-joins the saved AP in the
+// background at boot, so the next need-network entry finds WiFi up
+// instead of paying a full reconnect wait every time.
+constexpr uint32_t SILENT_REBOOT_WIFI_RESTORE = 1U << 1;
+uint32_t silentRebootPayloadNow() {
+  uint32_t payload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  if (WiFi.status() == WL_CONNECTED) payload |= SILENT_REBOOT_WIFI_RESTORE;
+  return payload;
+}
 
 // How the device is coming back to life, resolved once at boot. Both resume
 // flows suppress the splash and leave the panel holding its pre-boot frame; a
@@ -305,6 +328,14 @@ static bool sdFontReloadPending = false;
 static bool finishWifiSessionWithoutRestart() {
   if (!BoardConfig::hasTouch()) return false;
   if (esp_sntp_enabled()) esp_sntp_stop();
+  // v3.19: keep a live station link up across the session end so the
+  // next need-network entry uses it instead of reconnecting. The heap
+  // reclaim this path exists for is the reboot it avoids; the WiFi
+  // driver staying associated is the user's explicit trade-off.
+  if (WiFi.status() == WL_CONNECTED) {
+    LOG_DBG("MAIN", "WiFi session ended, link kept up (already connected)");
+    return true;
+  }
   WiFi.mode(WIFI_OFF);
   delay(100);
   LOG_DBG("MAIN", "WiFi stopped without restart on touch device");
@@ -322,7 +353,7 @@ void silentRestart() {
 #endif
   silentRebootTarget = static_cast<uint32_t>(SilentRebootTarget::Home);
   silentRebootFontPointSize = 0;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   delay(50);
@@ -337,7 +368,7 @@ void silentRestartToReader(const bool suppressChineseFontPrompt) {
   silentRebootTarget = static_cast<uint32_t>(suppressChineseFontPrompt ? SilentRebootTarget::ReaderSuppressFontPrompt
                                                                        : SilentRebootTarget::Reader);
   silentRebootFontPointSize = 0;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   LOG_DBG("MAIN", "Silent restart (target=reader%s)", suppressChineseFontPrompt ? ", suppress-font-prompt" : "");
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -349,7 +380,7 @@ void silentRestartToReaderAndPreloadChineseFont(const uint8_t pointSize) {
   if (deepSleepInProgress) return;  // sleeping supersedes the heap-defrag reboot
   silentRebootTarget = static_cast<uint32_t>(SilentRebootTarget::ReaderPreloadChineseFont);
   silentRebootFontPointSize = pointSize;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   LOG_DBG("MAIN", "Silent restart (target=reader-preload-font, size=%u)", static_cast<unsigned>(pointSize));
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -361,7 +392,7 @@ void silentRestartToSettings() {
   if (deepSleepInProgress) return;
   silentRebootTarget = static_cast<uint32_t>(SilentRebootTarget::Settings);
   silentRebootFontPointSize = 0;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
   delay(50);
@@ -378,7 +409,7 @@ void silentRestartToJoinNetwork() {
 #endif
   silentRebootTarget = static_cast<uint32_t>(SilentRebootTarget::JoinNetwork);
   silentRebootFontPointSize = 0;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   LOG_DBG("MAIN", "Silent restart (target=join-network)");
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -390,7 +421,7 @@ void restartToHomeAfterStorageHandoff() {
   if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
   silentRebootTarget = static_cast<uint32_t>(SilentRebootTarget::Home);
   silentRebootFontPointSize = 0;
-  silentRebootPayload = Frontlight.isOn() ? SILENT_REBOOT_LIGHT_ON : 0;
+  silentRebootPayload = silentRebootPayloadNow();
   silentRebootMagic = SILENT_REBOOT_MAGIC;
   LOG_DBG("MAIN", "Restart after storage handoff (target=home)");
   GUI.drawPopup(renderer, tr(STR_LOADING_POPUP));
@@ -653,25 +684,43 @@ bool setupDisplayAndFonts(bool seamless = false, bool logSdFontLoadHeap = false)
   renderer.insertFont(CJK_UI_10_FONT_ID, cjk10FontFamily);
   renderer.insertFont(CJK_UI_12_FONT_ID, cjk12FontFamily);
 #ifdef SAMOS_PRODUCT
-  renderer.insertFont(sam::SAM_SERIF_UI_8_FONT_ID, samSerif8FontFamily);
-  renderer.insertFont(sam::SAM_SERIF_UI_10_FONT_ID, samSerif10FontFamily);
-  renderer.insertFont(sam::SAM_SERIF_UI_12_FONT_ID, samSerif12FontFamily);
-  renderer.insertFont(sam::SAM_WENKAI_UI_8_FONT_ID, samWenkai8FontFamily);
-  renderer.insertFont(sam::SAM_WENKAI_UI_10_FONT_ID, samWenkai10FontFamily);
-  renderer.insertFont(sam::SAM_WENKAI_UI_12_FONT_ID, samWenkai12FontFamily);
+  renderer.insertFont(sam::SAM_HUNINN_UI_8_FONT_ID, samHuninn8FontFamily);
+  renderer.insertFont(sam::SAM_HUNINN_UI_10_FONT_ID, samHuninn10FontFamily);
+  renderer.insertFont(sam::SAM_HUNINN_UI_12_FONT_ID, samHuninn12FontFamily);
+  renderer.insertFont(sam::SAM_IANSUI_UI_8_FONT_ID, samIansui8FontFamily);
+  renderer.insertFont(sam::SAM_IANSUI_UI_10_FONT_ID, samIansui10FontFamily);
+  renderer.insertFont(sam::SAM_IANSUI_UI_12_FONT_ID, samIansui12FontFamily);
   renderer.insertFont(sam::SAM_XZ_FONT_ID, samXzFontFamily);
   renderer.setFallbackFont(sam::SAM_XZ_FONT_ID, CJK_UI_12_FONT_ID);
+  // 14pt menu faces + menu id (v3.51). The menu id's registered face is
+  // deliberately the Latin small face: resolveTextFontId() also scores
+  // the registered face as a fallback candidate, and a CJK face there
+  // would win whole runs at the wrong size (e.g. 14pt at 系統字號 小,
+  // where the menu binds the family's 12pt subset). ASCII runs never
+  // reach the candidates (every bound face covers ASCII), and CJK runs
+  // resolve through applyUiFont()'s preferred/fallback binding; the
+  // fallback below only covers the window before the first apply.
+  renderer.insertFont(sam::SAM_HUNINN_UI_14_FONT_ID, samHuninn14FontFamily);
+  renderer.insertFont(sam::SAM_IANSUI_UI_14_FONT_ID, samIansui14FontFamily);
+  renderer.insertFont(sam::SAM_NOTO_UI_14_FONT_ID, samNoto14FontFamily);
+  renderer.insertFont(sam::SAM_MENU_FONT_ID, smallFontFamily);
+  renderer.setFallbackFont(sam::SAM_MENU_FONT_ID, sam::SAM_NOTO_UI_14_FONT_ID, CJK_UI_12_FONT_ID);
   // Built-in reader face (the "Noto Sans" reader option, a 12pt subset):
   // give it the alternate 12pt subsets as fallback so a run whose glyphs
   // the reader subset lacks resolves to a face that has them instead of
-  // missing-glyph boxes. Reader-only ids — applyUiFont never rewrites
-  // these, and the SD reader path never rewrites the UI ids (SamOS).
-  renderer.setFallbackFont(NOTOSANS_12_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
-  renderer.setFallbackFont(NOTOSANS_14_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
-  renderer.setFallbackFont(NOTOSANS_16_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
-  renderer.setFallbackFont(NOTOSERIF_12_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
-  renderer.setFallbackFont(NOTOSERIF_14_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
-  renderer.setFallbackFont(NOTOSERIF_16_FONT_ID, sam::SAM_SERIF_UI_12_FONT_ID, sam::SAM_WENKAI_UI_12_FONT_ID);
+  // missing-glyph boxes. NOTOSANS_12 is the reader id and applyUiFont
+  // never rewrites it; the other ids here are fixed-size UI ids sharing
+  // this 12pt registration, and applyUiFont() below rebinds them to the
+  // selected system family's 12pt subset (v3.49) -- these initial
+  // fallbacks only cover the window before that first apply. The SD
+  // reader path never rewrites the UI ids (SamOS).
+  renderer.setFallbackFont(NOTOSANS_12_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSANS_14_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSANS_16_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSERIF_12_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSERIF_14_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSERIF_16_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
+  renderer.setFallbackFont(NOTOSERIF_18_FONT_ID, sam::SAM_HUNINN_UI_12_FONT_ID, sam::SAM_IANSUI_UI_12_FONT_ID);
 #endif
   renderer.setFallbackFont(SMALL_FONT_ID, CJK_UI_8_FONT_ID);
   renderer.setFallbackFont(CONTROL_18_FONT_ID, CJK_UI_12_FONT_ID);
@@ -866,6 +915,7 @@ void setup() {
   }
 #endif
   const bool silentRebootLightOn = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_LIGHT_ON) != 0;
+  const bool silentRebootWifiRestore = isSilentReboot && (silentRebootPayload & SILENT_REBOOT_WIFI_RESTORE) != 0;
   silentRebootPayload = 0;
 
   // On Read Pico this pair is steps 1-2 of the boot order above: gpio.begin()
@@ -951,6 +1001,13 @@ void setup() {
 #endif
   const auto onboardingMode =
       settingsLoaded ? LanguageSelectActivity::Mode::Upgrade : LanguageSelectActivity::Mode::Initial;
+#ifdef SAMOS_PRODUCT
+  // SamOS ships Traditional Chinese only (custom_i18n_builtin_langs=zh_tw):
+  // there is no language to choose, so first boot goes straight home in
+  // zh-TW instead of showing the language-select onboarding screen.
+  SETTINGS.applyLanguageSelection(static_cast<uint8_t>(Language::ZH_TW));
+  SETTINGS.onboardingVersion = CrossPointSettings::CURRENT_ONBOARDING_VERSION;
+#endif
   const bool requiresOnboarding = CrossPointSettings::requiresOnboarding(SETTINGS.onboardingVersion);
 #ifndef SIMULATOR
   halClock.setUseChinaServers(SETTINGS.contentProfile == CrossPointSettings::ContentProfile::China);
@@ -984,6 +1041,15 @@ void setup() {
   // the file existed (SamOS report #8). Load once here so Home auto-reconnect
   // and the sleep-event join see the saved network.
   WIFI_STORE.ensureLoaded();
+  if (silentRebootWifiRestore) {
+    // The reboot interrupted a live WiFi session: re-join the saved AP
+    // in the background (non-blocking) so sync/Xiaozhi/transfer entries
+    // use the existing link instead of reconnecting from scratch.
+    NetworkStartup::reconnectSavedInBackground(renderer);
+  }
+  // Headphones are manual-only (v3.24, user decision): no boot /
+  // wake auto-connect. The user taps a saved headphone in the
+  // music pairing page to connect, once.
   UITheme::getInstance().reload();
   ButtonNavigator::setMappedInputManager(mappedInputManager);
   pluginevents::refreshSubscriptions();
@@ -1269,6 +1335,36 @@ void loop() {
 #ifdef SAMOS_PRODUCT
   // Playlist advance / alert-tone resume while any page is in front.
   sam::SamAudio::instance().update();
+  // Headphone media buttons (AVRCP via BT module UART): work on any
+  // page, including while reading. Play/Pause respect current state
+  // so a discrete PLAY report never pauses a playing track.
+  switch (SamBtAudio::pollMediaKey()) {
+    case SamBtAudio::MediaKey::PlayPause:
+      sam::SamAudio::instance().togglePlayPause(sam::PauseReason::Avrcp);
+      break;
+    case SamBtAudio::MediaKey::Play:
+      if (!sam::SamAudio::instance().isPlaying())
+        sam::SamAudio::instance().togglePlayPause(sam::PauseReason::Avrcp);
+      break;
+    case SamBtAudio::MediaKey::Pause:
+      if (sam::SamAudio::instance().isPlaying())
+        sam::SamAudio::instance().togglePlayPause(sam::PauseReason::Avrcp);
+      break;
+    case SamBtAudio::MediaKey::Next:
+      sam::SamAudio::instance().nextTrack(true);
+      break;
+    case SamBtAudio::MediaKey::Previous:
+      sam::SamAudio::instance().previousTrack();
+      break;
+    case SamBtAudio::MediaKey::VolumeUp:
+      sam::SamAudio::instance().volumeStep(1);
+      break;
+    case SamBtAudio::MediaKey::VolumeDown:
+      sam::SamAudio::instance().volumeStep(-1);
+      break;
+    case SamBtAudio::MediaKey::None:
+      break;
+  }
 #endif
 
   if (activityManager.requiresExclusiveStorageLoop()) {
@@ -1662,10 +1758,17 @@ void loop() {
   if (skipLoopDelay) {
     powerManager.setPowerSaving(false);  // Make sure we're at full performance when skipLoopDelay is requested
     yield();                             // Give FreeRTOS a chance to run tasks, but return immediately
+#ifdef SAMOS_PRODUCT
+  } else if (sam::SamAudio::instance().busyForSleep()) {
+    // Playing/recording (v3.36): never idle-downclock under the
+    // audio task -- decode + SD + I2S DMA margin is ~64 ms, and the
+    // 80 MHz drop amplified early-playback instability on device.
+    powerManager.setPowerSaving(false);
+    delay(10);
+#endif
   } else {
     if (millis() - lastActivityTime >= HalPowerManager::IDLE_POWER_SAVING_MS) {
-      // If we've been inactive for a while, increase the delay to save power
-      powerManager.setPowerSaving(true);  // Lower CPU frequency after extended inactivity
+      powerManager.setPowerSaving(true);
       // Sleep in short slices and wake the poll as soon as a button contact closes.
       // InputManager commits a press only when two consecutive polls agree, so a
       // press shorter than one 50 ms sleep could land in a single sample and be lost.

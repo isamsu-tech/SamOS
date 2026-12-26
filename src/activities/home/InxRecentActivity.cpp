@@ -370,21 +370,31 @@ bool InxRecentActivity::tryDrawBookCover(const std::string& path, const Rect& bo
   return drawRecentCover(renderer, bitmap, bounds);
 }
 
+namespace {
+// Stored cover template, or the one derived from the book path when the
+// recents entry never recorded it (older entries): an empty stored path
+// used to mean the home cover was never even attempted.
+std::string coverTemplatePath(const RecentBook& book) {
+  return book.coverBmpPath.empty() ? BookCoverLoader::thumbTemplatePath(book.path) : book.coverBmpPath;
+}
+}  // namespace
+
 bool InxRecentActivity::drawBookCover(const int bookIndex, const Rect& bounds) {
   renderer.fillRect(bounds.x, bounds.y, bounds.width, bounds.height, false);
   if (books && bookIndex >= 0 && bookIndex < static_cast<int>(books->size()) &&
       bookIndex < static_cast<int>(RecentBooksStore::MAX_RECENT_BOOKS) && thumbnailHeight > 0) {
     const RecentBook& book = (*books)[bookIndex];
-    if (!book.coverBmpPath.empty()) {
-      std::string path = UITheme::getCoverThumbPath(book.coverBmpPath, thumbnailHeight);
+    const std::string templatePath = coverTemplatePath(book);
+    if (!templatePath.empty()) {
+      std::string path = UITheme::getCoverThumbPath(templatePath, thumbnailHeight);
 #if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR) && !defined(CROSSPOINT_EMULATED)
       if (tryDrawBookCover(path, bounds, targetCoverStates[bookIndex], targetCoverCaches[bookIndex])) return true;
 #else
       if (tryDrawBookCover(path, bounds, targetCoverStates[bookIndex])) return true;
 #endif
-      if (book.coverBmpPath.find("[HEIGHT]") != std::string::npos &&
+      if (templatePath.find("[HEIGHT]") != std::string::npos &&
           thumbnailHeight != InxMetrics::values.homeCoverHeight) {
-        path = UITheme::getCoverThumbPath(book.coverBmpPath, InxMetrics::values.homeCoverHeight);
+        path = UITheme::getCoverThumbPath(templatePath, InxMetrics::values.homeCoverHeight);
 #if defined(BOARD_HAS_PSRAM) && !defined(SIMULATOR) && !defined(CROSSPOINT_EMULATED)
         if (tryDrawBookCover(path, bounds, fallbackCoverStates[bookIndex], fallbackCoverCaches[bookIndex])) return true;
 #else
@@ -411,12 +421,23 @@ bool InxRecentActivity::prepareNextMissingCover() {
     CoverCacheState& state = targetCoverStates[index];
     switch (state) {
       case CoverCacheState::Unchecked: {
-        const std::string& templatePath = (*books)[index].coverBmpPath;
+        const RecentBook& book = (*books)[index];
+        const std::string templatePath = coverTemplatePath(book);
         if (templatePath.empty()) {
           state = CoverCacheState::Unavailable;
           continue;
         }
-        state = Storage.exists(UITheme::getCoverThumbPath(templatePath, thumbnailHeight).c_str())
+        if (book.coverBmpPath.empty()) {
+          // Persist the derived template so later visits skip the derivation
+          // (and other screens reading recents see a cover path too).
+          RECENT_BOOKS.updateBook(book.path, book.title, book.author, templatePath);
+        }
+        // An empty thumbnail is the legacy failure marker, not a cover:
+        // treat it as missing so ensureThumbnail can retry generation.
+        HalFile cachedCover;
+        state = Storage.openFileForRead("HOME", UITheme::getCoverThumbPath(templatePath, thumbnailHeight),
+                                        cachedCover) &&
+                        cachedCover.fileSize() > 0
                     ? CoverCacheState::Ready
                     : CoverCacheState::Missing;
         if (state == CoverCacheState::Ready) continue;
@@ -517,16 +538,6 @@ namespace {
 void samCard(const GfxRenderer& renderer, const Rect& rect, const bool focused) {
   renderer.fillRoundedRect(rect.x, rect.y, rect.width, rect.height, 16, Color::White);
   renderer.drawRoundedRect(rect.x, rect.y, rect.width, rect.height, focused ? 3 : 2, 16, true);
-}
-// v3.3 home tiles: circular icon only -- no square frame, no text
-// (user-approved preview home-icons-preview.png). Geometry derives
-// from the tile rect, so drawing and the existing hit rect stay in
-// sync; focus thickens the circle stroke, as samCard did its frame.
-void samCircle(const GfxRenderer& renderer, const int cx, const int cy, const int radius, const int lineWidth) {
-  renderer.drawArc(radius, cx, cy, -1, -1, lineWidth, true);
-  renderer.drawArc(radius, cx, cy, 1, -1, lineWidth, true);
-  renderer.drawArc(radius, cx, cy, -1, 1, lineWidth, true);
-  renderer.drawArc(radius, cx, cy, 1, 1, lineWidth, true);
 }
 void samFilledDot(const GfxRenderer& renderer, const int cx, const int cy, const int radius) {
   renderer.fillRoundedRect(cx - radius, cy - radius, radius * 2, radius * 2, radius, Color::Black);
@@ -668,72 +679,80 @@ void InxRecentActivity::drawSamClock(const SamLayout& layout) {
 }
 
 void InxRecentActivity::drawSamTile(const SamLayout& layout, const int index, const bool focused) {
-  // v3.3: circular icon only, no square frame and no text (preview
-  // home-icons-preview.png). State that the old text carried is now
-  // drawn: Wi-Fi off gets a slash, recording a filled dot at the
-  // circle's upper right.
+  // v3.11: rounded-rectangle frame, thin-line icon only (no label), icon
+  // centred in the frame. The tile rect itself is unchanged, so the clock
+  // on the left, the nickname/phrase row below, and the touch hit rects
+  // all keep their layout. Recorder dot and Wi-Fi slash are kept.
+  // v3.12: icons enlarged again (radius 20 -> 26, fixed sub-sizes scaled
+  // with it). Every icon now spans ~36-40px tall inside the 62px frame,
+  // keeping >=10px clear of the frame lines top/bottom and >=14px at the
+  // sides (Wi-Fi, the widest) — bigger, but never touching the border.
   const Rect& r = layout.tiles[index];
   renderer.fillRect(r.x, r.y, r.width, r.height, false);
+  renderer.fillRoundedRect(r.x, r.y, r.width, r.height, 14, Color::White);
+  renderer.drawRoundedRect(r.x, r.y, r.width, r.height, focused ? 3 : 2, 14, true);
   const int cx = r.x + r.width / 2;
-  const int cy = r.y + r.height / 2;
-  const int radius = std::min(r.width, r.height) / 2 - 2;
-  samCircle(renderer, cx, cy, radius, focused ? 4 : 3);
+  const int cy = r.y + r.height / 2;  // icon centre, frame centre (no label band)
+  const int radius = 26;              // icon extent inside the 92x62 frame
+  constexpr int kStroke = 2;          // thin line weight for every icon
   switch (index) {
-    case 0: {  // Wi-Fi: fan arcs over a dot, icon only
-      const int dotY = cy + radius / 3;
-      for (const int arcR : {radius / 3, radius * 5 / 9, radius * 7 / 9}) {
-        renderer.drawArc(arcR, cx, dotY, -1, -1, 4, true);
-        renderer.drawArc(arcR, cx, dotY, 1, -1, 4, true);
+    case 0: {  // Wi-Fi: fan arcs over a dot (x cx+-32, y cy-18..cy+19)
+      const int dotY = cy + radius / 2 + 1;
+      for (const int arcR : {12, 22, 32}) {
+        renderer.drawArc(arcR, cx, dotY, -1, -1, kStroke, true);
+        renderer.drawArc(arcR, cx, dotY, 1, -1, kStroke, true);
       }
-      samFilledDot(renderer, cx, dotY + 2, 4);
+      samFilledDot(renderer, cx, dotY + 2, 3);
       if (samWifiStateNow() == 0) {
         const int d = radius * 3 / 5;
-        renderer.drawLine(cx - d, cy + d, cx + d, cy - d, 4, true);
+        renderer.drawLine(cx - d, cy + d, cx + d, cy - d, kStroke, true);
       }
       break;
     }
-    case 1: {  // Xiaozhi AI: robot head with ears and antenna
+    case 1: {  // Xiaozhi AI: robot head outline with ears and antenna (y cy-21..cy+19)
       const int headW = radius * 4 / 3;
       const int headH = radius;
       const int headX = cx - headW / 2;
-      const int headY = cy - headH / 2 + 4;
-      // Antenna: stem plus ball, clear of the circle stroke.
-      renderer.drawLine(cx, headY, cx, headY - radius / 3, 3, true);
-      samFilledDot(renderer, cx, headY - radius / 3 - 3, 4);
-      // Ears: filled tabs on both sides of the head.
-      renderer.fillRoundedRect(headX - 6, cy - 4, 6, radius * 2 / 3, 3, Color::Black);
-      renderer.fillRoundedRect(headX + headW, cy - 4, 6, radius * 2 / 3, 3, Color::Black);
-      renderer.fillRoundedRect(headX, headY, headW, headH, 8, Color::White);
-      renderer.drawRoundedRect(headX, headY, headW, headH, 3, 8, true);
-      samFilledDot(renderer, cx - headW / 4, cy + 2, 4);
-      samFilledDot(renderer, cx + headW / 4, cy + 2, 4);
+      const int headY = cy - headH / 2 + 6;
+      // Antenna: stem plus ball, clear of the frame.
+      renderer.drawLine(cx, headY, cx, headY - radius / 3, kStroke, true);
+      samFilledDot(renderer, cx, headY - radius / 3 - 3, 3);
+      // Ears: outline tabs on both sides of the head.
+      renderer.drawRoundedRect(headX - 7, cy - 4, 7, radius * 2 / 3, kStroke, 3, true);
+      renderer.drawRoundedRect(headX + headW, cy - 4, 7, radius * 2 / 3, kStroke, 3, true);
+      renderer.drawRoundedRect(headX, headY, headW, headH, kStroke, 8, true);
+      samFilledDot(renderer, cx - headW / 4, cy + 3, 3);
+      samFilledDot(renderer, cx + headW / 4, cy + 3, 3);
       // Mouth: small lower arc.
-      renderer.drawArc(6, cx, cy + headH / 4, -1, 1, 3, true);
-      renderer.drawArc(6, cx, cy + headH / 4, 1, 1, 3, true);
+      renderer.drawArc(7, cx, cy + headH / 4, -1, 1, kStroke, true);
+      renderer.drawArc(7, cx, cy + headH / 4, 1, 1, kStroke, true);
       break;
     }
-    case 2: {  // Music: eighth note
+    case 2: {  // Music: eighth note outline (y cy-19..cy+17)
       const int headCx = cx - radius / 4;
-      const int headCy = cy + radius / 3;
-      renderer.fillRoundedRect(headCx - 9, headCy - 6, 18, 13, 6, Color::Black);
-      const int stemX = headCx + 6;
-      const int stemTop = cy - radius * 2 / 3;
-      renderer.fillRect(stemX, stemTop, 4, headCy - stemTop, true);
-      const int flagXs[] = {stemX + 4, stemX + radius / 2, stemX + radius / 2, stemX + 4};
-      const int flagYs[] = {stemTop, stemTop + 5, stemTop + radius / 2, stemTop + radius / 3};
-      renderer.fillPolygon(flagXs, flagYs, 4, true);
+      const int headCy = cy + radius * 2 / 5;
+      renderer.drawRoundedRect(headCx - 10, headCy - 7, 20, 14, kStroke, 7, true);
+      const int stemX = headCx + 8;
+      const int stemTop = cy - radius * 3 / 4;
+      renderer.drawLine(stemX, stemTop, stemX, headCy, kStroke, true);
+      const int flagXs[] = {stemX, stemX + radius * 3 / 5, stemX + radius * 3 / 5, stemX};
+      const int flagYs[] = {stemTop, stemTop + 5, stemTop + radius * 3 / 5, stemTop + radius * 2 / 5};
+      for (int i = 0; i < 4; ++i) {
+        renderer.drawLine(flagXs[i], flagYs[i], flagXs[(i + 1) % 4], flagYs[(i + 1) % 4], kStroke, true);
+      }
       break;
     }
-    default: {  // Recorder: microphone in its cradle
-      renderer.fillRoundedRect(cx - 8, cy - radius * 2 / 3, 16, radius, 8, Color::Black);
-      const int cradleR = radius * 3 / 5;
-      renderer.drawArc(cradleR, cx, cy - radius / 6, -1, 1, 3, true);
-      renderer.drawArc(cradleR, cx, cy - radius / 6, 1, 1, 3, true);
-      const int stemY = cy - radius / 6 + cradleR;
-      renderer.fillRect(cx - 2, stemY, 4, 6, true);
-      renderer.fillRect(cx - 11, stemY + 6, 22, 4, true);
+    default: {  // Recorder: microphone outline in its cradle (y cy-18..cy+18)
+      renderer.drawRoundedRect(cx - 8, cy - 18, 16, 28, kStroke, 8, true);
+      renderer.drawLine(cx - 4, cy - 9, cx + 4, cy - 9, kStroke, true);
+      const int cradleR = 17;
+      renderer.drawArc(cradleR, cx, cy - 5, -1, 1, kStroke, true);
+      renderer.drawArc(cradleR, cx, cy - 5, 1, 1, kStroke, true);
+      const int stemY = cy - 5 + cradleR;
+      renderer.drawLine(cx, stemY, cx, stemY + 6, kStroke, true);
+      renderer.drawLine(cx - 13, stemY + 6, cx + 13, stemY + 6, kStroke, true);
       if (sam::SamAudio::instance().isRecording()) {
-        samFilledDot(renderer, cx + radius * 3 / 5, cy - radius * 3 / 5, 5);
+        samFilledDot(renderer, r.x + r.width - 11, r.y + 11, 4);
       }
       break;
     }
